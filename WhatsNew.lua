@@ -15,6 +15,16 @@ local UI = addon.UI
 -- true shows only in WoW Forever.
 local NEWS = {
     {
+        key = "2.11.0",
+        title = "What's new in Goldsmith 2.11",
+        items = {
+            { "Trade company tab", "Every Craftsman's Writ and Waylaid Crate with what it costs today and the cost per rep. Group writs by zone for one trip.", forever = true },
+            { "Enchants on Crafts", "Your enchants with what their materials cost and their skill-up color.", forever = true },
+            { "What's coming up", "Crafts > Not learned yet shows recipes up to 25 skill ahead, and ones that still give a skill point.", forever = true },
+            { "Made on another character", "A material only another of your characters can make goes on their queue. The mailbox panel sends it over." },
+        },
+    },
+    {
         key = "2.10.0",
         title = "What's new in Goldsmith 2.10",
         items = {

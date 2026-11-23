@@ -1990,16 +1990,23 @@ local HELP_SECTIONS = {
       "Open each profession once on every crafter (press K) so Goldsmith loads its recipes and crafting stats. Prices come with Goldsmith Data from the start; press Scan the AH at the auction house for live ones. From then on, purchases, sales, crafts and AH deposits are recorded by themselves." },
     { "Opening Goldsmith",
       "/gsm, the Goldsmith button on the minimap, the addons button by the minimap, or a key of your own (Settings > Keys)." },
-    -- One line per tab, its name in the text color (Theme.lua loads first)
-    { "The tabs", table.concat({
+    -- One line per tab, its name in the text color (Theme.lua loads first).
+    -- Forever's trade company tab goes after Items, where its tab is.
+    { "The tabs", (function(lines)
+        if addon.isForever then
+            table.insert(lines, 6, addon:Colorize("Durotar Supply & Logistics", "text")
+                .. " (Alliance: Azeroth Commerce Authority): every Craftsman's Writ and Waylaid Crate with what it costs today and the cost per rep or Merchant's Favor. Group writs by zone to do several in one trip.")
+        end
+        return table.concat(lines, "\n")
+    end)({
         addon:Colorize("Overview", "text") .. ": what to do next on the character you're on (and what you hold that sells above break-even now), which of your other characters has the most waiting, and how you're doing across all of them. \"followed\" by Do this next adds up what the suggestions you crafted have made; Set a goal on the Total gold chart gives you a gold goal.",
         addon:Colorize("Characters", "text") .. ": a to-do list for each character, its craft cooldowns, and which characters count.",
         addon:Colorize("Crafts", "text") .. ": what you can make, with its cost, profit, how many you have (bags, banks, mail and AH listings) and how well it sells. Show picks Recommended, All crafts or Not learned yet (recipes worth going to learn), and can hide gear or, on Forever, show only crafts with a skill up. Search by name; cooldown lists every recipe with a cooldown. Right-click a column name to hide or show columns (here, in the Queue, History and Items); for more at once, drag the window's bottom-right corner wider. Make and Batch profit show how many Do this next would make and what that batch earns. Crafts has more to show: Break-even, Vs usual (today's price against usual) and Listed (how many are on the AH). Click a craft to plan it: type how many crafts, and it shows what they make and what to buy. With concentration it plans only what yours covers now; Why this mix shows the material qualities compared, and clicking one uses it instead.",
-        addon:Colorize("Queue", "text") .. ": crafts lined up to make, with one shopping list and a button that does the next step. A material several crafts need is made for all of them at once.",
+        addon:Colorize("Queue", "text") .. ": crafts lined up to make, with one shopping list and a button that does the next step. A material several crafts need is made for all of them at once. One only another of your characters can make goes on their queue, and the mailbox panel sends it over.",
         addon:Colorize("Items", "text") .. ": any item's page (Craft it into: every recipe that uses it, with its profit), In stock for everything you hold (what Gold in stock on the Overview counts), Cheap materials (right-click one to stock up), and the Held board with what sells above break-even now first.",
         addon:Colorize("History", "text") .. ": every sale, purchase, deposit, craft, order, gathering and box opened. Crafts stay 90 days. Search by item; right-click an entry to fix it.",
         addon:Colorize("Stats", "text") .. ": lifetime stats and your Goldsmith title; Share in chat to brag.",
-      }, "\n") },
+      }) },
     { "Getting to the AH and the mailbox",
       "Hold Alt and Goldsmith fades almost away: clicks go through it, so you can click the auctioneer or the mailbox behind it without moving the window. Let go and it's back. Pick another key in Settings > Keys. The game's Interact key works too: turn on Options > Gameplay > Controls > Enable Interact Key, bind Interact with Target in Keybindings, and press it beside the auctioneer or a mailbox." },
     { "At the AH, vendors and the mailbox",
