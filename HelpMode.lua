@@ -166,7 +166,8 @@ TAB_PARTS.crafts = function(list)
                 view.concSwitch)
         end
         Add(list, "Crafts",
-            "Every craft with its cost from your own crafting stats, AH price, profit, how many you have (AH listings too) and how well it sells. A grey line under a row says who makes it, or whether it uses concentration. Make and Batch profit say how many to make and what that batch earns. Click one for its plan, or right-click it to queue the Make number or choose how many. Right-click a column name to hide or show columns (drag the window's bottom-right corner wider for more), like Break-even, Vs usual (a price spike) or Listed.",
+            "Every craft with its cost from your own crafting stats, AH price, profit, how many you have (AH listings too) and how well it sells. A grey line under a row says who makes it, or whether it uses concentration. Make and Batch profit say how many to make and what that batch earns. Click one for its plan, or right-click it to queue the Make number or choose how many. Right-click a column name to hide or show columns (drag the window's bottom-right corner wider for more), like Break-even, Vs usual (a price spike) or Listed." .. (addon.isForever
+                and " Enchants show their material cost; they can't go on the AH, so in a trade charge at least that." or ""),
             view.list)
         Add(list, "Concentration to spend",
             "Your concentration and the best way to spend it right now. Hover it for the details.",
@@ -178,11 +179,26 @@ TAB_PARTS.queue = function(list)
     local view = Screen("queue")
     if not view then return end
     Add(list, "Whose queue", "Each character has their own queue. Switch between them here.", view.who)
-    Add(list, "Queue", "Crafts lined up to make, added from a plan or by right-clicking a craft.", view.list)
+    Add(list, "Queue", "Crafts lined up to make, added from a plan or by right-clicking a craft. \"for <name>\": a material only this character can make for another character's queue. Make it, then the mailbox panel sends it over.", view.list)
     Add(list, "Shopping list",
         "With Auctionator, one shopping list for everything in this character's queue (the one picked in Whose queue). Items come off it as you buy them. Or press Buy next in Goldsmith's panel by the AH, and use the panel beside a vendor for vendor materials.",
         view.shop)
     Add(list, "Craft next", "Does the next step of the queue: one click per craft. A material several crafts need is made for all of them at once.", view.craft)
+end
+
+-- Forever's trade company tab (TradeTab.lua)
+TAB_PARTS.trade = function(list)
+    local view = Screen("trade")
+    if not view then return end
+    Add(list, "Show", "Craftsman's Writs or Waylaid Crates.", view.mode)
+    Add(list, "Group by",
+        "Writs by hand-in zone, or by area (zones next to each other), to do several in one trip.", view.group)
+    Add(list, "Hide zones over my level", "Leaves out writs handed in where you can't go yet.", view.hideHigh)
+    Add(list, "Only on the AH", "Only what you can buy today: the writ or crate and what it needs have a price.",
+        view.hideUnpriced)
+    Add(list, "Writs and crates",
+        "What each costs today, with the coin pouch or crate pay taken off (Net), and the cost per rep or per Merchant's Favor, cheapest first. Click a column name to sort. Click a row for the item's page; hover it for the breakdown.",
+        view.list)
 end
 
 TAB_PARTS.items = function(list)
