@@ -32,8 +32,16 @@ local FULL_WAIT = 120           -- seconds for the full scan's data before pagin
 local FULL_WAIT_FOREVER = 60
 local STEADY = 3                -- seconds the count holds still before reading it (no event)
 local ARRIVE_MAX = 180          -- seconds of a growing count before reading what's there
+-- Short and nothing new for this long: page by page now, not at
+-- ARRIVE_MAX. Stuck at 204,761 of ~269,248 with 1:42 still to wait (user,
+-- 2026-11-20: "i wouldn't go longer. 3min already feels long")
+local SHORT_STUCK = 45
 local SETTLE = 2                -- seconds after the first data event before reading
-local PAGE_STALL = 20           -- seconds without a page before stopping
+local PAGE_STALL = 20           -- seconds without a page before asking again
+-- Asks for the next page again this many times before stopping: three
+-- page scans in a row came back with about half the items (3,836 of
+-- ~6,706) and were dropped (user, 2026-11-21)
+local PAGE_ASK_AGAIN = 2
 local PAGES_GUESS = 70          -- pages in a page scan, until one has run (69 on retail)
 local PAGES_MIN = 10            -- a remembered page count under this is from a cut-short scan
 local SHORT_KEEP = 0.25         -- a scan with under a quarter of the last one's items keeps the last
@@ -46,6 +54,19 @@ local SHORT_KEEP = 0.25         -- a scan with under a quarter of the last one's
 local NEAR_FULL = 0.8
 local FULL_SEEN_KEEP = 5
 local LOW_KEEP = 0.5            -- a page scan's price under half the last one keeps the last
+-- A scan with under ITEMS_NEAR_FULL of the most items any scan here priced
+-- in the last ITEMS_SEEN_DAYS keeps the last scan: Forever's AH sent a
+-- page scan of 3,429 items where 6,595 came an hour before, and it
+-- replaced them (user, 2026-11-20: "i'd rather use old data than
+-- incomplete data"). Full and page scans count the same items (6,852 and
+-- 6,810 the same day). A real AH moves by tens of items an hour; the cut
+-- ones sat at 3,900-4,100 for days while full scans got 6,800+. Kept by
+-- count, five short page scans in a row would have become the usual
+-- (2026-11-22), so by days: after ITEMS_SEEN_DAYS of nothing but short
+-- scans, they're what the AH is.
+local ITEMS_NEAR_FULL = 0.75
+local ITEMS_SEEN_DAYS = 3
+local ITEMS_SEEN_MAX = 50
 -- Reading and pricing stop for the frame once FRAME_MS is used (checked
 -- every CHECK_EVERY rows or items): fixed counts of 15,000 auctions and
 -- 3,000 items a frame stuttered near the end of a scan (user, 2026-10-20).
@@ -120,32 +141,72 @@ function addon:ExpectedFullListings()
     return most
 end
 
+-- The most items a scan here priced in the last ITEMS_SEEN_DAYS
+-- (GoldsmithDB.scanItemsSeen; full and page scans alike), or nil. Counts
+-- from before times were kept count as recent until the next scan dates
+-- them.
+function addon:UsualScanItems()
+    local most, since = nil, time() - ITEMS_SEEN_DAYS * 86400
+    for _, s in ipairs(GoldsmithDB.scanItemsSeen or {}) do
+        if s.group == addon:RealmGroup() and (s.time or since) >= since and (s.items or 0) > (most or 0) then
+            most = s.items
+        end
+    end
+    return most
+end
+local function RecordScanItems(method, items)
+    local seen, now = GoldsmithDB.scanItemsSeen or {}, time()
+    local since = now - ITEMS_SEEN_DAYS * 86400
+    for i = #seen, 1, -1 do
+        seen[i].time = seen[i].time or now
+        if seen[i].time < since then table.remove(seen, i) end
+    end
+    table.insert(seen, { group = addon:RealmGroup(), method = method, items = items, time = now })
+    while #seen > ITEMS_SEEN_MAX do table.remove(seen, 1) end
+    GoldsmithDB.scanItemsSeen = seen
+end
+
 local StartPages -- below
 local sendingQuery = false -- the page scan's own browse search is being sent
 local function Finish(prices, auctions, method)
     local items = 0
     for _ in pairs(prices) do items = items + 1 end
-    -- Far fewer items than the last scan here is a scan cut short: another
-    -- search took over the page scan's results (29 items replaced the whole
-    -- scan; user, 2026-10-30), or the listings went with the AH.
+    -- Fewer items than recent scans of this kind is a scan cut short:
+    -- another search took over the page scan's results (29 items replaced
+    -- the whole scan; user, 2026-10-30), the listings went with the AH, or
+    -- the AH sent only part (above). With none recorded yet, the last scan
+    -- is the bar, at a quarter as before.
     local last = GoldsmithDB.ownScan
-    local short = items > 0 and last and last.items and last.group == addon:RealmGroup()
-        and items < last.items * SHORT_KEEP
+    local usual = addon:UsualScanItems()
+    local short
+    if usual then
+        short = items > 0 and items < usual * ITEMS_NEAR_FULL
+    else
+        short = items > 0 and last and last.items and last.group == addon:RealmGroup()
+            and items < last.items * SHORT_KEEP
+        usual = short and last.items or nil
+    end
+    if items > 0 then RecordScanItems(method, items) end
     if items == 0 or short then
         -- Nothing came back: keep the last scan as it was. What happened is
         -- kept (GoldsmithDB.scanFail): one failed with nothing to say why
-        -- (user, 2026-10-27). A full scan that came back empty pages
-        -- instead, once, as when it never answers.
+        -- (user, 2026-10-27), and the panel says so. A full scan that came
+        -- back empty or short pages instead, once, as when it never answers.
         GoldsmithDB.scanFail = { time = time(), method = method, auctions = auctions, items = items,
+            usual = short and usual or nil, short = short or nil,
             borrowed = run and run.borrowed or nil, pages = run and run.pages or nil,
+            stalled = run and run.stalled or nil,
             waited = run and run.started and time() - run.started or nil }
         if method == "full" and run and not run.borrowed and ahOpen then
             StartPages()
             return
         end
         if short then
-            addon:Notify("info", "Goldsmith scan: only %s items came back, so the last scan is kept. Try again in a minute.",
-                BreakUpLargeNumbers(items))
+            addon:Notify("info", run and run.stalled
+                and "Goldsmith scan: the AH stopped sending pages at %s of the usual ~%s items, so the last scan (%s) is kept. Try again later."
+                or "Goldsmith scan: the AH sent only %s of the usual ~%s items, so the last scan (%s) is kept. Try again later.",
+                BreakUpLargeNumbers(items), BreakUpLargeNumbers(usual),
+                last and last.time and addon:WhenText(last.time, "today ") or "none")
         else
             addon:Notify("info", "Goldsmith scan: the AH sent nothing back, so the last scan is kept. Try again in a minute.")
         end
@@ -161,7 +222,7 @@ local function Finish(prices, auctions, method)
     end
     GoldsmithDB.ownScan = {
         time = time(), method = method, auctions = auctions, items = items, group = addon:RealmGroup(),
-        realm = GetRealmName(),
+        realm = addon:RealmName(),
         seconds = time() - run.started, borrowed = run.borrowed or nil, prices = prices,
     }
     -- How many pages it took, for the next page scan's percent; only from
@@ -325,12 +386,19 @@ local function FinishPages()
     -- Linen Bag stayed 20s for hours while the AH sold it at 4s (user,
     -- 2026-11-08). A full scan's price, or a page scan's own lowest, can be
     -- kept; one already kept isn't.
+    -- No higher than the usual price: a full scan read from part of its
+    -- listings priced Bronze Mace at 28s, the page scan kept it while 11
+    -- sat at 13s (usual 13s), and a mace made for "profit" sold at a loss
+    -- (user, 2026-11-20). Your own saved days first; others can be retail's.
     local lastScan = GoldsmithDB.ownScan
     local last = lastScan and lastScan.prices
     for itemID, p in pairs(prices) do
         local before = last and addon:PriceHoldsHere(lastScan.group, itemID) and last[itemID]
         local keepable = before and before[1] and (lastScan.method == "full" or before[1] == before[2])
-        if keepable and p[1] < before[1] * LOW_KEEP then p[1] = before[1] end
+        if keepable and p[1] < before[1] * LOW_KEEP then
+            local usual = addon:OwnUsualPrice(itemID) or addon:UsualPrice(itemID)
+            p[1] = usual and usual > 0 and math.max(p[1], math.min(before[1], usual)) or before[1]
+        end
     end
     timing = {}
     Timed("pricing", started)
@@ -450,7 +518,7 @@ events:SetScript("OnEvent", function(_, event)
     elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
         if run and run.phase == "pages" then
             run.pages = run.pages + 1
-            run.lastPage = GetTime()
+            run.lastPage, run.askedAgain = GetTime(), nil
             UpdatePanel()
             NextPage()
         end
@@ -484,7 +552,7 @@ C_Timer.NewTicker(1, function()
     -- the first, it had 22,528 of 208,747 listings, 1,855 items (user,
     -- 2026-11-08). Only a count that changed since asking, so an older
     -- scan's list still held isn't read as this one. Still growing at
-    -- ARRIVE_MAX, what's there is read.
+    -- ARRIVE_MAX, what's there is read, unless it's short (below).
     if run.phase == "waiting" and not run.settling and not run.borrowed then
         local okN, num = pcall(C_AuctionHouse.GetNumReplicateItems)
         if okN and type(num) == "number" and num > 0 and num ~= run.countBefore then
@@ -496,6 +564,24 @@ C_Timer.NewTicker(1, function()
             end
             local expected = addon.isForever and addon:ExpectedFullListings()
             local short = expected and num < expected * NEAR_FULL
+            -- Still short at ARRIVE_MAX: page by page instead. Read as it
+            -- was, 27,068 of ~280,000 listings priced 3,385 items, half
+            -- the usual, from part of each item's listings (user,
+            -- 2026-11-20). The count is kept, so an AH that really shrank
+            -- lowers what's expected once FULL_SEEN_KEEP scans say so.
+            if short and (time() - run.arriving > ARRIVE_MAX or run.steady >= SHORT_STUCK) and ahOpen then
+                local seen = GoldsmithDB.fullScanSeen or {}
+                table.insert(seen, { group = addon:RealmGroup(), auctions = num })
+                while #seen > FULL_SEEN_KEEP do table.remove(seen, 1) end
+                GoldsmithDB.fullScanSeen = seen
+                GoldsmithDB.scanFail = { time = time(), method = "full", auctions = num, items = 0,
+                    waited = time() - run.started, short = true, usualAuctions = expected }
+                run.shortFull = { num, expected }
+                addon:Notify("info", "Goldsmith scan: the full scan came in short (%s of ~%s), so it's going page by page.",
+                    BreakUpLargeNumbers(num), BreakUpLargeNumbers(expected))
+                StartPages()
+                return
+            end
             if (run.steady >= STEADY and not short) or time() - run.arriving > ARRIVE_MAX then
                 run.settling = true
                 ReadFullScan()
@@ -513,6 +599,11 @@ C_Timer.NewTicker(1, function()
         if run.pages == 0 and not run.retried then
             run.retried = true
             StartPages()
+        elseif run.pages > 0 and (run.askedAgain or 0) < PAGE_ASK_AGAIN then
+            -- The next page never came: ask for it again
+            run.askedAgain = (run.askedAgain or 0) + 1
+            run.lastPage, run.waitingThrottle = GetTime(), nil
+            pcall(C_AuctionHouse.RequestMoreBrowseResults)
         else
             -- Not the end of the listings: its page count isn't the usual
             run.stalled = true
@@ -561,6 +652,21 @@ end
 local function ButtonLabel()
     if not run then return "Scan the AH" end
     if run.phase == "waiting" then
+        -- Listings coming in (the count the ticker reads): how many of the
+        -- usual, so a scan that's working doesn't look stuck (user,
+        -- 2026-11-20: "its been 70seconds so far")
+        -- The dots move every second, so it reads as working while the
+        -- count sits still between the AH's bursts (user, 2026-11-20: "it
+        -- says stuck on 27k")
+        if run.arriving and run.lastCount then
+            local dots = string.rep(".", time() % 3 + 1)
+            local expected = addon:ExpectedFullListings()
+            if expected then
+                return string.format("Receiving %s of ~%s%s", BreakUpLargeNumbers(run.lastCount),
+                    BreakUpLargeNumbers(expected), dots)
+            end
+            return string.format("Receiving %s%s", BreakUpLargeNumbers(run.lastCount), dots)
+        end
         return string.format("Waiting for the AH... %ds", time() - run.started)
     elseif run.phase == "reading" then
         return string.format("Reading %d%%", math.floor((run.progress or 0) * 100))
@@ -571,6 +677,28 @@ local function ButtonLabel()
         return string.format("Scanning %d%%", math.min(99, math.floor((run.pages or 0) / total * 100)))
     end
     return "Scanning..."
+end
+
+-- Under the last scan while a full scan waits: when it gives up waiting
+-- and goes page by page (user, 2026-11-20: the count sat at 27,944 for
+-- minutes with nothing saying it was still working)
+local function ScanNote()
+    -- Paging after a short full scan: say so, not "scan not used" over a
+    -- scan that's running (user's screenshot, 2026-11-20)
+    if run and run.phase == "pages" and run.shortFull then
+        return string.format("Full scan short (%s of ~%s). Page by page now.",
+            BreakUpLargeNumbers(run.shortFull[1]), BreakUpLargeNumbers(run.shortFull[2]))
+    end
+    if not run or run.phase ~= "waiting" or run.borrowed then return end
+    local left
+    if not run.arriving then
+        left = (addon.isForever and FULL_WAIT_FOREVER or FULL_WAIT) - (time() - run.started)
+        return string.format("No answer yet. Page by page in %ds.", math.max(0, left))
+    end
+    local expected = addon.isForever and addon:ExpectedFullListings()
+    if not (expected and (run.lastCount or 0) < expected * NEAR_FULL) then return end
+    left = math.max(0, math.min(ARRIVE_MAX - (time() - run.arriving), SHORT_STUCK - (run.steady or 0)))
+    return string.format("Comes in bursts. Page by page in %d:%02d.", math.floor(left / 60), left % 60)
 end
 
 local function CreatePanel()
@@ -629,6 +757,17 @@ local function CreatePanel()
     panel.button:HookScript("OnLeave", function(self) self:SetBackdropBorderColor(addon:Color("borderGold")) end)
 
     UI.SetTooltip(panel.button, function(tooltip)
+        -- While a full scan waits: why, and the quicker way (user,
+        -- 2026-11-20: "if you don't want to wait close and reopen AH")
+        if run and run.phase == "waiting" and not run.borrowed then
+            tooltip:AddLine("Full scan", 1, 1, 1)
+            addon:Explain(tooltip, "The AH sends every listing, in bursts with pauses. It can take up to 3 minutes; the count may sit still for a while.", 0.8, 0.8, 0.8, true)
+            addon:Explain(tooltip, "If it comes in short, Goldsmith scans page by page instead. A short scan is never used: the last one is kept.", 0.6, 0.6, 0.6, true)
+            addon:Explain(tooltip, "Don't want to wait? Close and reopen the AH, then Scan the AH: page by page, about 25 seconds.", 1, 0.82, 0, true)
+            tooltip:ClearAllPoints()
+            tooltip:SetPoint("TOPRIGHT", panel, "BOTTOMRIGHT", 0, -4)
+            return
+        end
         tooltip:AddLine("Scan the AH", 1, 1, 1)
         addon:Explain(tooltip, "Every price on the AH, for every Goldsmith number: costs, profits, Cheap materials and the price charts.", 0.8, 0.8, 0.8, true)
         addon:Explain(tooltip, "A full scan sees every listing, so a few cheap undercuts don't set the price. The game allows one every 15 minutes; in between, Goldsmith scans page by page, which sees only each item's lowest price.", 0.6, 0.6, 0.6, true)
@@ -663,11 +802,26 @@ UpdatePanel = function()
     local scan = GoldsmithDB.ownScan
     if run and run.borrowed then
         panel.status:SetText("Reading Auctionator's scan too")
-    elseif scan and scan.time then
-        panel.status:SetText(string.format("Last scan %s, %s items", When(scan.time),
-            BreakUpLargeNumbers(scan.items or 0)))
     else
-        panel.status:SetText("No scan yet")
+        local text = scan and scan.time and string.format("Last scan %s, %s items", When(scan.time),
+            BreakUpLargeNumbers(scan.items or 0)) or "No scan yet"
+        -- A second line: what the scan running now is waiting for, or a
+        -- later scan that wasn't used, so old prices don't pass for new
+        local fail = GoldsmithDB.scanFail
+        local note = ScanNote()
+        if note then
+            text = text .. "\n|cFFFFD100" .. note .. "|r"
+        elseif not run and fail and fail.time and (not scan or not scan.time or fail.time > scan.time) then
+            local why = "incomplete"
+            if fail.short and fail.usual and (fail.items or 0) > 0 then
+                why = string.format("%s of ~%s items", BreakUpLargeNumbers(fail.items), BreakUpLargeNumbers(fail.usual))
+            elseif fail.short and fail.usualAuctions and (fail.auctions or 0) > 0 then
+                why = string.format("%s of ~%s listings", BreakUpLargeNumbers(fail.auctions),
+                    BreakUpLargeNumbers(fail.usualAuctions))
+            end
+            text = text .. string.format("\n|cFFFF9933%s scan not used: %s|r", date("%H:%M", fail.time), why)
+        end
+        panel.status:SetText(text)
     end
     panel.button:SetLabel(ButtonLabel())
     panel.button:SetEnabled(run == nil)

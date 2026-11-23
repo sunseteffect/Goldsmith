@@ -94,7 +94,7 @@ end
 
 local function OtherQueueNote(also)
     if BuyForAll() then return nil end
-    if not also and #addon:GetQueue(addon.charKey) > 0 then return nil end
+    if not also and (#addon:GetQueue(addon.charKey) > 0 or #addon:QueueForOthers() > 0) then return nil end
     local names = {}
     for _, key in ipairs(addon:GetQueuedCharacters()) do
         if key ~= addon.charKey and NeedsBuying(key) then table.insert(names, addon.QueueCharName(key)) end
@@ -547,13 +547,35 @@ local function ReadSendItems()
 end
 local mailWatch = CreateFrame("Frame")
 mailWatch:RegisterEvent("MAIL_SEND_INFO_UPDATE")
-mailWatch:SetScript("OnEvent", function() sendSnapshot = ReadSendItems() end)
-hooksecurefunc("SendMail", function(recipient)
+mailWatch:SetScript("OnEvent", function()
+    local items = ReadSendItems()
+    if #items > 0 then sendSnapshot = items return end
+    -- Emptied: the last attachments are kept to the end of this frame.
+    -- Sending can empty the mail before the SendMail hook below reads it:
+    -- an Iron Buckle the panel mailed to Mordraxia wasn't counted as in
+    -- her mail, so Mahdaxi's queue kept asking for it (user, 2026-11-23)
+    C_Timer.After(0, function()
+        if #ReadSendItems() == 0 then sendSnapshot = {} end
+    end)
+end)
+
+-- The last sends to your own characters, to check one that wasn't
+-- counted: { time, to, key, items (how many kinds), via }
+local function LogSend(recipient, key, items, via)
+    GoldsmithDB.mailSendLog = GoldsmithDB.mailSendLog or {}
+    local log = GoldsmithDB.mailSendLog
+    table.insert(log, { time = time(), to = recipient, key = key or false, items = #items, via = via })
+    while #log > 20 do table.remove(log, 1) end
+end
+
+local function RecordSend(recipient, via)
     if type(recipient) ~= "string" or recipient == "" then return end
-    local key = addon:FindOwnCharacter((strsplit("-", recipient)), GetRealmName())
-    if not key or key == addon.charKey then return end
+    local key = addon:FindOwnCharacter((strsplit("-", recipient)), addon:RealmName())
+    if key == addon.charKey then return end
     local items = ReadSendItems()
     if #items == 0 then items = sendSnapshot end
+    LogSend(recipient, key, items, via)
+    if not key then return end
     GoldsmithDB.inMail = GoldsmithDB.inMail or {}
     GoldsmithDB.inMail[key] = GoldsmithDB.inMail[key] or {}
     local book = GoldsmithDB.inMail[key]
@@ -574,7 +596,25 @@ hooksecurefunc("SendMail", function(recipient)
     end
     sendSnapshot = {}
     if addon.DataChanged then addon:DataChanged() end
+end
+
+-- The mailbox panel (Mail.lua) records its send itself, just before
+-- sending, while the attachments are surely there; the hook then leaves
+-- that send alone (same frame). Sends from the game's window go through
+-- the hook.
+local recordedAt
+hooksecurefunc("SendMail", function(recipient)
+    if recordedAt and recordedAt == GetTime() then
+        recordedAt = nil
+        return
+    end
+    RecordSend(recipient, "game")
 end)
+
+function addon:RecordMailSend(recipient)
+    RecordSend(recipient, "panel")
+    recordedAt = GetTime()
+end
 
 function addon:InMailCount(itemID)
     local book = GoldsmithDB.inMail and GoldsmithDB.inMail[addon.charKey]
@@ -688,6 +728,16 @@ function addon:MailJobs()
             if plans[key] == nil then
                 local ok, plan = pcall(addon.BuildQueue, addon, key)
                 plans[key] = ok and plan or false
+            end
+            -- What their queue has made on another character (Planner.lua's
+            -- MakerElsewhere), that you hold: an Iron Buckle crafted here
+            -- for the mage's Spider Belt (user, 2026-11-22)
+            for _, m in ipairs(plans[key] and plans[key].madeElsewhere or {}) do
+                local n = math.min(Spare(m.itemID), math.ceil(m.quantity - 0.0001))
+                if n > 0 then
+                    spare[m.itemID] = spare[m.itemID] - n
+                    Add(key, m.itemID, n, false, m.name)
+                end
             end
             for _, entry in ipairs(plans[key] and plans[key].buyAH or {}) do
                 local n = math.min(Spare(entry.itemID), entry.quantity)

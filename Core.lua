@@ -840,7 +840,7 @@ local merchantOpen = false
 -- and their name in the ledger
 local function BoughtUnsold(itemID, count)
     local index = addon.ledger:index()
-    local realm = GetRealmName()
+    local realm = addon:RealmName()
     -- "of the Bear" and "of the Eagle" share an item ID but not a name
     local bought, names, name = {}, {}, nil
     for _, e in ipairs(index.purchasesByID[itemID] or {}) do

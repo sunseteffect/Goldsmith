@@ -61,6 +61,12 @@ function addon:RealmGroup()
     for _, name in ipairs(GetAutoCompleteRealms and GetAutoCompleteRealms() or {}) do table.insert(names, name) end
     if #names == 0 then
         local own = GetNormalizedRealmName and GetNormalizedRealmName()
+        -- Blank in Forever since 2026-11-20 (addon:RealmName): the realm's
+        -- name without spaces, as the game normalized it before
+        if own == "" or not own then
+            local realm = addon:RealmName()
+            own = realm ~= "" and (realm:gsub("%s", "")) or nil
+        end
         if not own then return nil end
         names[1] = own
     end
@@ -577,7 +583,9 @@ end
 -- The places to learn a recipe, cheapest first. Returns a list (empty
 -- when none was seen).
 function addon:GetRecipeSources(recipe)
-    local all = recipe and GoldsmithDB.recipeSources and GoldsmithDB.recipeSources[recipe.outputItemID]
+    -- Enchants by name: they make no item
+    local key = recipe and (recipe.outputItemID or recipe.name)
+    local all = key and GoldsmithDB.recipeSources and GoldsmithDB.recipeSources[key]
     local list = {}
     for _, e in pairs(all or {}) do table.insert(list, e) end
     table.sort(list, function(a, b)
@@ -722,6 +730,7 @@ local function OwnUsualPrice(itemID)
     table.sort(list)
     return list[math.floor((#list + 1) / 2)]
 end
+addon.OwnUsualPrice = function(_, itemID) return OwnUsualPrice(itemID) end
 
 -- PriceJump as it was on a past day: against your saved prices from the
 -- JUMP_LOOKBACK days before `when`, not today's usual price. For a price
@@ -1672,8 +1681,12 @@ local function SaveRecipe(recipeID, quiet, attempt, profession, unlearned)
         if not profession or profession == "" then profession = "Unassigned" end
     end
 
-    local outputItemID = GetOutputItemID(recipeID, schematic)
-    if not outputItemID then
+    -- Forever has no scrolls: an enchant goes on an item and makes nothing,
+    -- so it waited for a scroll forever and never showed (180 of them, user,
+    -- 2026-11-20). Saved apart, as GoldsmithDB.enchants (SaveEnchant).
+    local foreverEnchant = IsEnchantRecipe(schematic) and addon.isForever and not addon.foreverTest
+    local outputItemID = not foreverEnchant and GetOutputItemID(recipeID, schematic) or nil
+    if not outputItemID and not foreverEnchant then
         if IsEnchantRecipe(schematic) then
             -- Remember it so its scroll can be matched by name later
             if schematic.name then
@@ -1725,8 +1738,8 @@ local function SaveRecipe(recipeID, quiet, attempt, profession, unlearned)
         end
     end
 
-    local outputName = C_Item.GetItemNameByID(outputItemID)
-    if not outputName then
+    local outputName = outputItemID and C_Item.GetItemNameByID(outputItemID)
+    if outputItemID and not outputName then
         namesMissing = true
         C_Item.RequestLoadItemDataByID(outputItemID)
     end
@@ -1735,6 +1748,11 @@ local function SaveRecipe(recipeID, quiet, attempt, profession, unlearned)
         if attempt < MAX_RETRIES then
             C_Timer.After(1, function() SaveRecipe(recipeID, quiet, attempt + 1, profession, unlearned) end)
         end
+        return
+    end
+
+    if foreverEnchant then
+        addon:SaveEnchant(recipeID, schematic, profession, reagents, unlearned and addon.charKey)
         return
     end
 
@@ -1813,6 +1831,54 @@ local function SaveRecipe(recipeID, quiet, attempt, profession, unlearned)
     end
     if isNew and addon.Refresh then
         addon.Refresh()
+    end
+end
+
+-- Forever's enchants (SaveRecipe): no scroll, so no item to price. Kept in
+-- GoldsmithDB.enchants keyed by recipe ID, apart from GoldsmithDB.recipes
+-- (where everything expects an item):
+--   { recipeID, name, profession, outputName = name, outputQty = 1,
+--     reagents, skillLine, source, grayLevel, learners = { [charKey] = true } }
+-- Who knows one is each character's knownRecipes, as for crafts. Shown on
+-- the Crafts tab with their material cost (GetEnchantRows): what to charge
+-- for one in trade, and the cheapest skill-ups (user, 2026-11-20).
+-- learner: the character who could learn it, when not learned yet.
+function addon:SaveEnchant(recipeID, schematic, profession, reagents, learner)
+    GoldsmithDB.enchants = GoldsmithDB.enchants or {}
+    local existing = GoldsmithDB.enchants[recipeID]
+    local okL, _, skillLine = pcall(C_TradeSkillUI.GetTradeSkillLineForRecipe, recipeID)
+    local okS, source = pcall(C_TradeSkillUI.GetRecipeSourceText, recipeID)
+    local okI, recipeInfo = pcall(C_TradeSkillUI.GetRecipeInfo, recipeID)
+    local grayLevel = okI and type(recipeInfo) == "table" and recipeInfo.maxTrivialLevel or nil
+    local learners = existing and existing.learners or {}
+    if learner then learners[learner] = true end
+    -- Its skill-up arrow now: the window's next update may be a while
+    if okI and type(recipeInfo) == "table" and recipeInfo.learned and addon.char then
+        addon.char.skillUps = addon.char.skillUps or {}
+        addon.char.skillUps[recipeID] = recipeInfo.relativeDifficulty
+    end
+    local isNew = existing == nil
+    GoldsmithDB.enchants[recipeID] = {
+        recipeID = recipeID,
+        name = schematic.name,
+        profession = profession,
+        outputName = schematic.name,
+        outputQty = 1, outputMin = 1, outputMax = 1,
+        reagents = reagents,
+        skillLine = okL and type(skillLine) == "string" and skillLine or (existing and existing.skillLine),
+        source = okS and type(source) == "string" and source ~= "" and source or (existing and existing.source),
+        grayLevel = grayLevel or (existing and existing.grayLevel),
+        learners = learners,
+        enchant = true,
+    }
+    for _, slot in ipairs(reagents) do
+        for _, name in ipairs(slot.names) do
+            GoldsmithDB.reagents[name] = GoldsmithDB.reagents[name] or profession
+        end
+    end
+    if isNew then
+        addon.recipesVersion = addon.recipesVersion + 1
+        if addon.Refresh then addon.Refresh() end
     end
 end
 
@@ -3572,7 +3638,7 @@ end
 -- 1.32g, all gathered by the seller).
 local function SellerCost(itemName, units, itemID)
     if not itemID then return nil end
-    local realm = GetRealmName()
+    local realm = addon:RealmName()
     local list = {}
     for _, e in ipairs(addon.ledger:index().purchases[itemName] or {}) do
         if e.itemID == itemID and addon:IsMyEntry(e) and (e.quantity or 0) > 0 then
@@ -3964,6 +4030,9 @@ local function AddTooltipLines(tooltip, data)
     -- price for one you haven't bought (user, 2026-11-15: "how come some
     -- waylaid crate have filled cost and some don't")
     addon:AddCrateTooltipLines(tooltip, name, short, own or addon:GetAHPrice(data.id))
+    addon:NoteCrateID(name, data.id)
+    -- A Craftsman's Writ (Forever): its item's cost and the rep
+    addon:AddWritTooltipLines(tooltip, name, short, own or addon:GetAHPrice(data.id, true), data)
     if short then return end
 
     if recipe then
@@ -4142,7 +4211,8 @@ local function ScanLearnedRecipes()
         addon.char.skillUps = addon.char.skillUps or {}
         local changed = false
         for _, id in ipairs(ids) do
-            if GoldsmithDB.recipes[id] then
+            -- Enchants too: the cheapest skill-ups (user, 2026-11-20)
+            if GoldsmithDB.recipes[id] or (GoldsmithDB.enchants and GoldsmithDB.enchants[id]) then
                 local okI, info = pcall(C_TradeSkillUI.GetRecipeInfo, id)
                 local difficulty = okI and type(info) == "table" and info.learned and info.relativeDifficulty or nil
                 if difficulty ~= addon.char.skillUps[id] then
@@ -4530,12 +4600,16 @@ function addon:InitializePricing()
     GoldsmithDB.scrollOutputs = GoldsmithDB.scrollOutputs or {}
     GoldsmithDB.pendingEnchants = GoldsmithDB.pendingEnchants or {}
     GoldsmithDB.unlearned = GoldsmithDB.unlearned or {}
+    GoldsmithDB.enchants = GoldsmithDB.enchants or {}
     GoldsmithDB.vendorPrices = GoldsmithDB.vendorPrices or {}
     -- Skill a recipe needs (item it makes -> rank), for Not learned yet's
     -- hover: the game only says at a trainer, so read when one opens. Vendor
     -- and drop recipes have no number (user, 2026-11-06).
     if addon.isForever then
         GoldsmithDB.trainerSkill = GoldsmithDB.trainerSkill or {}
+        -- Enchants make no item, so they're saved by name (user, 2026-11-21:
+        -- none had a number and Not learned yet stayed empty)
+        GoldsmithDB.trainerSkillByName = GoldsmithDB.trainerSkillByName or {}
         local trainerFrame = CreateFrame("Frame")
         trainerFrame:RegisterEvent("TRAINER_SHOW")
         trainerFrame:RegisterEvent("TRAINER_UPDATE")
@@ -4545,9 +4619,16 @@ function addon:InitializePricing()
                 local link = GetTrainerServiceItemLink(i)
                 local itemID = link and tonumber(link:match("item:(%d+)"))
                 local _, rank = GetTrainerServiceSkillReq(i)
+                local cost = GetTrainerServiceCost and GetTrainerServiceCost(i) or nil
                 if itemID and rank and rank > 0 then
                     GoldsmithDB.trainerSkill[itemID] = rank
-                    RecordRecipeSource(itemID, "trainer", GetTrainerServiceCost and GetTrainerServiceCost(i) or nil)
+                    RecordRecipeSource(itemID, "trainer", cost)
+                elseif rank and rank > 0 and GetTrainerServiceInfo then
+                    local name = GetTrainerServiceInfo(i)
+                    if type(name) == "string" and name ~= "" then
+                        GoldsmithDB.trainerSkillByName[name] = rank
+                        RecordRecipeSource(name, "trainer", cost)
+                    end
                 end
             end
         end)

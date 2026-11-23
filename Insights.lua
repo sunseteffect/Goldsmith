@@ -80,7 +80,7 @@ local WhyNotBase
 function addon:SuggestedBatch(recipe, itemID)
     local demand, source = addon:GetDemand(itemID, recipe.outputName)
     local make, makeReason = addon:SuggestedQuantity(recipe.outputName,
-        source == "TSM region" and demand or nil)
+        source == "TSM region" and demand or nil, addon:IsGear(itemID))
     if not addon:HasTSM() and addon:GetSellLevel(itemID) == addon.SELL_LEVEL.slow
         and make > SLOW_MAX_BATCH then
         make = SLOW_MAX_BATCH
@@ -1558,8 +1558,11 @@ local function Duration(days)
 end
 
 -- itemName: the craft's output; regionDemand: units sold per day across
--- the region (TSM), or nil
-function addon:SuggestedQuantity(itemName, regionDemand)
+-- the region (TSM), or nil; gear: a first batch of 1, and it grows from
+-- there: each piece is its own listing at its own price (user, 2026-11-21:
+-- "i would only make one until i know its going to sell")
+function addon:SuggestedQuantity(itemName, regionDemand, gear)
+    local FIRST_BATCH = gear and 1 or FIRST_BATCH
     local make, why, cap
     local last
     for _, b in ipairs(itemName and Batches(itemName) or {}) do
@@ -1856,6 +1859,71 @@ function addon:GetUnlearnedRows(prof, opts)
                         unlearned = true,
                     })
                 end
+            end
+        end
+    end
+    return list
+end
+
+-- Forever's enchants (GoldsmithDB.enchants, SaveEnchant): no item, so no
+-- AH price or profit, only what the materials cost. Learned ones are rows
+-- like crafts (who knows it: you first, else a counted character);
+-- unlearned = true gives the ones nobody knows, as Not learned yet does.
+-- Never recommended, planned or queued: an enchant goes on an item you
+-- pick in the game's window. Rows as GetCraftRows', plus enchant = true.
+local ENCHANT_WHY_NOT = "Enchants can't go on the AH, so there's no price to judge one by. Charge at least the cost in trade."
+function addon:GetEnchantRows(prof, opts, unlearned)
+    local list = {}
+    for _, recipeID in ipairs(addon:Keys(GoldsmithDB.enchants or {})) do
+        addon:Yield()
+        local recipe = GoldsmithDB.enchants[recipeID]
+        if recipe and (prof == "All" or recipe.profession == prof)
+            and (not opts.match or opts.match({ recipe.name }, recipe)) then
+            local knower
+            if addon.char.knownRecipes[recipeID] then
+                knower = addon.charKey
+            elseif not opts.onlyMine then
+                for _, key in ipairs(addon:Keys(GoldsmithDB.characters)) do
+                    local c = GoldsmithDB.characters[key]
+                    if c.knownRecipes and c.knownRecipes[recipeID] and addon:IsCharacterIncluded(key) then
+                        knower = key
+                        break
+                    end
+                end
+            end
+            local anyone = knower ~= nil
+            if not anyone then
+                for _, c in pairs(GoldsmithDB.characters) do
+                    if c.knownRecipes and c.knownRecipes[recipeID] then anyone = true break end
+                end
+            end
+            local charKey
+            if unlearned and not anyone then
+                local learners = recipe.learners or {}
+                if learners[addon.charKey] then
+                    charKey = addon.charKey
+                elseif not opts.onlyMine then
+                    for _, key in ipairs(addon:Keys(learners)) do
+                        if GoldsmithDB.characters[key] and addon:IsCharacterIncluded(key) then
+                            charKey = key
+                            break
+                        end
+                    end
+                end
+            elseif not unlearned then
+                charKey = knower
+            end
+            if charKey then
+                local info = addon:WithCharacter(charKey, function()
+                    local cost, missing, breakdown = addon:GetRecipeCost(recipe)
+                    return { cost = cost, missing = missing, partial = #missing > 0, breakdown = breakdown }
+                end)
+                table.insert(list, {
+                    key = (unlearned and "unlearned:" or "") .. addon:CraftKey(recipeID, info),
+                    recipe = recipe, info = info, charKey = charKey,
+                    enchant = true, unlearned = unlearned or nil,
+                    whyNot = not unlearned and ENCHANT_WHY_NOT or nil,
+                })
             end
         end
     end

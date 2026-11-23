@@ -35,6 +35,8 @@ Made for Forever:
 - **Price history for every item:** each scan saves a day's price for everything it sees, so any item's page has a chart and usual price.
 - **Sales count when they sell:** "A buyer has been found" counts right away, so how many to make doesn't wait for you to take the gold from the mail.
 - **Waylaid Crates:** the tooltip says what filling one costs at today's prices, each material it takes, cheapest first.
+- **Craftsman's Writs:** the tooltip says what completing one costs at the AH price of the item it asks for, the rep it gives, the cost per point of rep, and where it's handed in with the zone's levels.
+- **Trade company tab:** Durotar Supply & Logistics (Horde) or Azeroth Commerce Authority (Alliance). Every Craftsman's Writ and Waylaid Crate with what it costs today, the coin pouch or crate pay taken off, and the cost per rep or per Merchant's Favor. Sort by any column, group writs by hand-in zone or by area (zones next to each other) to do several in one trip, hide zones over your level. Settings > Display > Trade company turns it off.
 - **Not learned yet:** only what you can learn now that makes gold. A green "Needs" comes from a trainer you've opened; "~" is an estimate, and that recipe may need a pattern. Hover one for the trainers and vendors you've opened that teach it, with zone and cost. A search finds the rest.
 
 ## Using Auctionator?

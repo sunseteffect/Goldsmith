@@ -177,7 +177,7 @@ end
 -- The lowest AH price that doesn't lose money after the cut, for one
 -- made now (not for salvage)
 local function BreakEven(item)
-    local cost = not item.salvage and item.info.cost
+    local cost = not item.salvage and not item.enchant and item.info.cost
     return cost and cost > 0 and cost / (1 - AH_CUT) or nil
 end
 
@@ -296,10 +296,18 @@ local WHO_INDENT = 18
 -- 34 within 10; 16 of the 18 misses were low (user, 2026-11-06). So "~" can show
 -- you can't yet, never that you can. Returns the text ("~120"), the number
 -- and whether it's exact, or nil.
+-- A trainer's number: by the item it makes, by name for an enchant
+function addon:TrainerSkill(recipe)
+    if recipe.outputItemID then
+        return GoldsmithDB.trainerSkill and GoldsmithDB.trainerSkill[recipe.outputItemID]
+    end
+    return GoldsmithDB.trainerSkillByName and recipe.name and GoldsmithDB.trainerSkillByName[recipe.name]
+end
+
 function addon:SkillNeeded(item)
     local recipe = item.recipe
     if not item.unlearned or not recipe then return nil end
-    local exact = GoldsmithDB.trainerSkill and GoldsmithDB.trainerSkill[recipe.outputItemID]
+    local exact = addon:TrainerSkill(recipe)
     if exact then return tostring(exact), exact, true end
     if addon.isForever and recipe.grayLevel then
         local estimate = math.max(recipe.grayLevel - 60, 1)
@@ -326,19 +334,33 @@ end
 
 -- Not learned yet was 400 Tailoring rows, most out of reach (user,
 -- 2026-11-06: "can't tell what i can learn that should learn"). In Forever:
--- only what you have the skill for and that makes gold, with a cost known.
+-- only what you have the skill for, with a cost known, that makes gold or
+-- still gives skill-ups.
 -- A search finds the rest. Sorted by the column like any list: a trainer's
 -- went first, which read as a broken profit sort (user, 2026-11-09); the
 -- green or grey "Needs" already tells them apart.
+-- And the ones coming up within SKILL_AHEAD, red until you have the skill:
+-- the guess from the grey level runs high for enchants (Minor Stamina ~80,
+-- known at 70), so every one was left out (user, 2026-11-21: "i want to
+-- see what is available to learn").
+local SKILL_AHEAD = 25
 function addon:KeepWorthLearning(items)
     local kept, minROI = {}, addon:Setting("minROI")
     for _, item in ipairs(items) do
         local _, needed = addon:SkillNeeded(item)
         local info = item.info
+        local skill = SkillOf(item)
         -- No number yet (its profession hasn't been opened): not known to be
         -- learnable, so it waits (Green Silk Armor at skill 80, 2026-11-06)
-        if needed and SkillOf(item) >= needed and info.profit and info.profit > 0 and not info.partial
-            and (not info.margin or info.margin >= minROI) then
+        local reachable = needed and skill + SKILL_AHEAD >= needed
+        local profitable = not info.partial and info.profit and info.profit > 0
+            and (not info.margin or info.margin >= minROI)
+        -- Or it still gives skill-ups once learned (below the level it
+        -- turns grey), whatever it makes: sort by Cost for the cheapest way
+        -- to level. Enchants make nothing to sell (user, 2026-11-20). A
+        -- material with no price yet shows its cost with a "+".
+        local levels = item.recipe.grayLevel and skill < item.recipe.grayLevel
+        if reachable and (profitable or levels) then
             table.insert(kept, item)
         end
     end
@@ -702,8 +724,66 @@ local function TopTierOutOfReach(tooltip, item)
     if price then Line(tooltip, name .. " sells for", Money(price)) end
 end
 
+-- Not learned yet on Forever, where the game doesn't say: the trainers and
+-- vendors you've opened that have it
+local function WhereToLearn(tooltip, recipe)
+    tooltip:AddLine(" ")
+    local sources = addon:GetRecipeSources(recipe)
+    if #sources > 0 then
+        tooltip:AddLine("Where to learn it", 1, 1, 1)
+        for _, e in ipairs(sources) do
+            Line(tooltip, string.format("    %s: %s, %s", e.kind == "trainer" and "Trainer" or "Vendor", e.npc, e.zone),
+                e.cost and e.cost > 0 and Money(e.cost) or "", "text")
+        end
+    elseif addon:TrainerSkill(recipe) then
+        Note(tooltip, "From a trainer. Open it again and Goldsmith saves which one.")
+    else
+        Note(tooltip, "Not seen at a trainer or vendor you've opened. It may be a drop, a quest, or a trainer or vendor you haven't opened yet.")
+    end
+end
+
+-- Hover for a Forever enchant (GetEnchantRows): what its materials cost,
+-- to charge in trade and to find the cheapest skill-ups
+local function EnchantTooltip(tooltip, item)
+    local info, recipe = item.info, item.recipe
+    tooltip:AddLine(ItemText(item), 1, 1, 1)
+    if item.unlearned then
+        Note(tooltip, "Not learned yet. Costed at today's prices.", "warning")
+        local skillNeeded, _, exact = addon:SkillNeeded(item)
+        if skillNeeded then
+            tooltip:AddLine(" ")
+            tooltip:AddLine("Needs " .. recipe.profession .. " " .. skillNeeded, 1, 1, 1)
+            if not exact then Why(tooltip, "A guess. Open your trainer for the real number.") end
+        end
+        if recipe.source then
+            tooltip:AddLine(" ")
+            tooltip:AddLine(recipe.source, 1, 1, 1, true)
+        elseif addon.isForever then
+            WhereToLearn(tooltip, recipe)
+        end
+    elseif item.charKey ~= addon.charKey then
+        Note(tooltip, "Known by " .. CharName(item.charKey) .. ".")
+    end
+    tooltip:AddLine(" ")
+    Line(tooltip, "Cost", info.cost and (Money(info.cost) .. (info.partial and "+" or "")) or "?", "gold")
+    for _, b in ipairs(info.breakdown or {}) do
+        Line(tooltip, string.format("    %s x%g", b.name or "?", b.quantity or 0),
+            b.unitCost and Money(b.unitCost * (b.quantity or 0)) or "?", b.unitCost and "muted" or "warning")
+    end
+    Why(tooltip, "Materials for one enchant: what you paid for ones you hold, otherwise today's AH price.")
+    if info.partial then
+        Note(tooltip, "Some material costs are unknown, so it costs more than this.", "warning")
+    end
+    tooltip:AddLine(" ")
+    Note(tooltip, "Enchants can't go on the AH. In trade, charge at least the cost.")
+    tooltip:AddLine(" ")
+    Why(tooltip, item.unlearned and "Once learned, open the profession and it moves to your crafts."
+        or "Enchant from the game's profession window: it goes on an item you pick.")
+end
+
 local function CraftTooltip(tooltip, item)
     if item.salvage then return SalvageTooltip(tooltip, item) end
+    if item.enchant then return EnchantTooltip(tooltip, item) end
     local info, recipe = item.info, item.recipe
     tooltip:AddLine(ItemText(item), 1, 1, 1)
     -- The item itself in the game's tooltip beside this one (UI.ItemBeside)
@@ -727,21 +807,7 @@ local function CraftTooltip(tooltip, item)
             tooltip:AddLine(" ")
             tooltip:AddLine(recipe.source, 1, 1, 1, true)
         elseif addon.isForever then
-            -- The game doesn't say on Forever: the trainers and vendors
-            -- you've opened that have it
-            tooltip:AddLine(" ")
-            local sources = addon:GetRecipeSources(recipe)
-            if #sources > 0 then
-                tooltip:AddLine("Where to learn it", 1, 1, 1)
-                for _, e in ipairs(sources) do
-                    Line(tooltip, string.format("    %s: %s, %s", e.kind == "trainer" and "Trainer" or "Vendor", e.npc, e.zone),
-                        e.cost and e.cost > 0 and Money(e.cost) or "", "text")
-                end
-            elseif GoldsmithDB.trainerSkill and GoldsmithDB.trainerSkill[recipe.outputItemID] then
-                Note(tooltip, "From a trainer. Open it again and Goldsmith saves which one.")
-            else
-                Note(tooltip, "Not seen at a trainer or vendor you've opened. It may be a drop, a quest, or a trainer or vendor you haven't opened yet.")
-            end
+            WhereToLearn(tooltip, recipe)
         end
     elseif item.charKey ~= addon.charKey and info.concentrate then
         Note(tooltip, "With " .. CharName(item.charKey) .. "'s concentration and stats.")
@@ -1054,8 +1120,9 @@ local function FillPlanRow(row, node)
     local best = node.best
     if best and best.method == "Craft" and node.toGet > 0 then
         local parts = {}
-        if best.crafterKey and best.crafterKey ~= addon.charKey then
-            local c = GoldsmithDB.characters[best.crafterKey]
+        local maker = node.madeBy or best.crafterKey
+        if maker and maker ~= addon.charKey then
+            local c = GoldsmithDB.characters[maker]
             table.insert(parts, "on " .. (c and c.name or "another character"))
         end
         local value = CraftConcValue(node)
@@ -1218,6 +1285,10 @@ local function PlanTooltip(tooltip, node)
         local c = GoldsmithDB.characters[o.craft.crafterKey]
         craftDetail = craftDetail .. string.format("\nwith %s's skill: make it on %s", c and c.name or "another character",
             c and c.name or "them")
+    end
+    -- Not known here: it goes on their queue (Planner.lua's MakerElsewhere)
+    if o.craft and node.madeBy and node.best == o.craft then
+        craftDetail = craftDetail .. string.format("\non %s's queue, then mailed here", CharName(node.madeBy))
     end
     -- With concentration: how much, and what each point earns
     local concValue, concPerItem, buyPrice = CraftConcValue(node)
@@ -1954,6 +2025,18 @@ local function CraftStepState(node, state, totals)
     local toGet = StepToGet(node, state, totals)
     local recipe = node.best.recipe
     state.stepRecipe = recipe
+    -- Made on another character (Planner.lua's MakerElsewhere): it's on
+    -- their queue. Once they hold it, it only needs mailing.
+    if node.madeBy then
+        local count = math.ceil(toGet - 0.0001)
+        local maker = GoldsmithDB.characters[node.madeBy]
+        local held = maker and maker.stock and maker.stock[node.itemID] or 0
+        state.madeBy, state.mailFrom = node.madeBy, held >= count or nil
+        table.insert(state.blockers, string.format(held >= count and "Mail %d %s here from %s."
+            or "Make %d %s on %s (it's on their queue), then mail it here.", count, node.name, CharName(node.madeBy)))
+        state.label, state.step = StepLabel("Craft", count, node.name)
+        return state
+    end
     -- A material from another profession (Copper Bar for a mace): this was
     -- a greyed-out "Open Mining" (user, 2026-11-06), as salvage's once was
     if not ProfessionOpen(recipe) then
@@ -4235,6 +4318,8 @@ local function Create(parent)
         fill = FillCraftRow,
         tooltip = CraftTooltip,
         onClick = function(item, button)
+            -- An enchant makes no item: no page, plan or queue
+            if item.enchant then return end
             -- Shift-click: the item's page (salvage: what's salvaged), or
             -- its link into chat while you're typing a message
             if IsShiftKeyDown() then
@@ -4449,11 +4534,20 @@ local function Refresh(v, state)
     local items
     if unlearnedMode then
         items = addon:GetUnlearnedRows(state.profession, rowOpts)
+        for _, item in ipairs(addon:GetEnchantRows(state.profession, rowOpts, true)) do
+            table.insert(items, item)
+        end
     else
         items = addon:GetCraftRows(state.profession, rowOpts)
         -- Milling, prospecting and other salvage, as rows of their own
         for _, item in ipairs(addon:GetSalvageRows(state.profession, rowOpts)) do
             table.insert(items, item)
+        end
+        -- Forever's enchants: no profit, so only with All crafts or a search
+        if not rowOpts.profitableOnly then
+            for _, item in ipairs(addon:GetEnchantRows(state.profession, rowOpts)) do
+                table.insert(items, item)
+            end
         end
     end
     -- Recommended: what Do this next would suggest (no reason against it,
@@ -4493,7 +4587,7 @@ local function Refresh(v, state)
         -- from here to the list took 23.6 ms in one frame (2026-10-12)
         for _, item in ipairs(items) do
             addon:Yield()
-            if item.salvage or not addon:IsGear(item.itemID) then table.insert(kept, item) end
+            if item.salvage or item.enchant or not addon:IsGear(item.itemID) then table.insert(kept, item) end
         end
         items = kept
     end

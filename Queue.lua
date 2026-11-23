@@ -53,6 +53,7 @@ end
 addon.QueueCharName = CharName
 
 local UpdateSoon -- defined below
+local othersCache -- other queues' needs (ForOthers, below)
 
 local function Changed()
     UpdateSoon()
@@ -65,6 +66,7 @@ local function Changed()
     -- Emptying every cache reloaded the Characters tab for each craft
     -- queued from a to-do, though no to-do reads the queue (2026-11-03).
     if addon.ShopQueueCachesChanged then addon.ShopQueueCachesChanged() end
+    if othersCache then othersCache:Clear() end
     if addon.Redraw then addon.Redraw() end
 end
 
@@ -659,11 +661,99 @@ function addon:BuildSalvagePlan(itemID, quantity, useOnHand)
     return plan
 end
 
+-- Materials another character's queue has this one make (Planner.lua's
+-- MakerElsewhere: the mage's Spider Belt planned its Iron Buckle on the
+-- warrior, and the warrior's Goldsmith said nothing; user, 2026-11-22).
+-- Not saved: worked out from their queue each time, less what this
+-- character holds already (that only needs mailing: Shop.lua's MailJobs),
+-- so a row is gone once made and theirs to count once mailed. Returns
+-- entries shaped like saved ones, with forKey (whose queue it's for).
+-- Their plans are kept per data change; the queue's own changes clear them.
+local planningOthers = false
+local function OtherQueueNeeds(key)
+    othersCache = othersCache or addon:NewCache()
+    local store = othersCache:Get()
+    if store[key] == nil then
+        planningOthers = true
+        local ok, q = pcall(addon.BuildQueue, addon, key)
+        planningOthers = false
+        store[key] = ok and q and q.madeElsewhere or {}
+    end
+    return store[key]
+end
+
+local function ForOthers(charKey)
+    local list = {}
+    if planningOthers then return list end
+    local c = GoldsmithDB.characters[charKey]
+    local held = {}
+    local function Held(itemID)
+        if held[itemID] == nil then
+            held[itemID] = charKey == addon.charKey and addon:CraftCount(itemID)
+                or (c and c.stock and c.stock[itemID] or 0)
+        end
+        return held[itemID]
+    end
+    local keys = {}
+    for key, entries in pairs(GoldsmithDB.queues or {}) do
+        if key ~= charKey and #entries > 0 then table.insert(keys, key) end
+    end
+    table.sort(keys)
+    for _, key in ipairs(keys) do
+        for _, m in ipairs(OtherQueueNeeds(key)) do
+            if m.maker == charKey then
+                local take = math.min(Held(m.itemID), m.quantity)
+                held[m.itemID] = held[m.itemID] - take
+                local quantity = math.ceil(m.quantity - take - 0.0001)
+                if quantity > 0 then
+                    table.insert(list, { recipeID = m.recipeID, quantity = quantity, made = 0, tier = m.tier,
+                                         concentrate = m.concentrate, forKey = key })
+                end
+            end
+        end
+    end
+    return list
+end
+
+-- Made here for other characters' queues (above), for notes that ask
+-- whether this character has anything to do
+function addon:QueueForOthers(charKey)
+    return ForOthers(charKey or addon.charKey)
+end
+
+-- What a plan has made on other characters (MakerElsewhere's nodes),
+-- added up by maker and recipe into `made`
+local function CollectMadeElsewhere(plan, made, index)
+    if not (plan and plan.nodes) or plan.salvage or plan.stock then return end
+    for _, node in ipairs(addon.CollectPlanSteps(plan.nodes, {})) do
+        local best = node.best
+        if node.madeBy and best.recipe then
+            local row = best.tierRow
+            local tier, concentrate = row and row.tier, row and row.concentrate or nil
+            local id = table.concat({ node.madeBy, best.recipe.recipeID, tostring(tier), tostring(concentrate) }, ":")
+            local m = index[id]
+            if not m then
+                m = { maker = node.madeBy, recipeID = best.recipe.recipeID, itemID = node.itemID, name = node.name,
+                      tier = tier, concentrate = concentrate, quantity = 0 }
+                index[id] = m
+                table.insert(made, m)
+            end
+            m.quantity = m.quantity + (node.craftItems or node.toGet)
+        end
+    end
+end
+
 -- The whole queue planned in order. Returns { charKey, mine, rows = { {
 -- entry, recipe, remaining, p, tierInfo, plan, state } }, cost, revenue,
--- profit, complete, buyAH, buyVendor, spend, listName, listKey }.
+-- profit, complete, buyAH, buyVendor, spend, listName, listKey,
+-- madeElsewhere }.
 -- Another character's queue counts what they held at their last login
 -- (Planner.lua's GetOnHand) and has no craft states.
+-- Rows made here for another character's queue (ForOthers, entry.forKey)
+-- come last: they shop and craft like the rest, but their cost and
+-- profit are that queue's, not this one's.
+-- madeElsewhere: { { maker, recipeID, itemID, name, tier, concentrate,
+-- quantity } } this queue has other characters make.
 function addon:BuildQueue(charKey)
     local mine = charKey == addon.charKey
     local useOnHand = true
@@ -687,7 +777,11 @@ function addon:BuildQueue(charKey)
                 recipe and recipe.outputName or "an item")
         end
     end
-    for _, e in ipairs(entries) do
+    local all = {}
+    for _, e in ipairs(entries) do table.insert(all, e) end
+    for _, e in ipairs(ForOthers(charKey)) do table.insert(all, e) end
+    local made, madeIndex = {}, {}
+    for _, e in ipairs(all) do
         local row = { entry = e, remaining = math.max(e.quantity - (e.made or 0), 0) }
         local plan
         if e.stockID then
@@ -773,6 +867,8 @@ function addon:BuildQueue(charKey)
                     -- for inks made dearer than they sell for today, while
                     -- crafting them still beat selling them (+4.24g each;
                     -- user, 2026-11-13). The plan shows what yours cost.
+                    -- Made for another queue: not sold, so no profit of its own
+                    if e.forKey and plan then plan.revenue, plan.profit = nil, nil end
                     if plan and plan.revenue and plan.profit and not e.orderID then
                         local today = plan.profit
                         if plan.marketCost then today = plan.revenue - (plan.todayCost or plan.marketCost) end
@@ -807,11 +903,19 @@ function addon:BuildQueue(charKey)
             end
         end
         row.plan = plan
+        if not e.forKey then CollectMadeElsewhere(plan, made, madeIndex) end
         if plan and plan.stock then
             for _, entry in ipairs(plan.buyAH) do
                 Merge(ah, entry)
                 stockOnly[entry.itemID] = stockOnly[entry.itemID] ~= false
             end
+        elseif plan and e.forKey then
+            -- Shopped here; its cost and profit are the other queue's
+            for _, entry in ipairs(plan.buyAH) do
+                stockOnly[entry.itemID] = false
+                Merge(ah, entry)
+            end
+            for _, entry in ipairs(plan.buyVendor) do Merge(vendor, entry) end
         elseif plan then
             for _, entry in ipairs(plan.buyAH) do stockOnly[entry.itemID] = false end
             q.cost = q.cost + plan.cost
@@ -854,6 +958,7 @@ function addon:BuildQueue(charKey)
     end
     -- What every entry counts on from what you hold (QueueFromBank)
     q.pool = mine and pool or nil
+    q.madeElsewhere = made
     q.buyAH, q.buyVendor = Sorted(ah), Sorted(vendor)
     -- For hovers: what the vendor panel buys for your whole queue
     if mine then addon.lastQueueVendor = q.buyVendor end
@@ -949,6 +1054,7 @@ function addon:QueueRowName(row)
     -- A set mix says which, so it doesn't read as a repeat
     local mix = row.entry.mix and ("  " .. addon:MixIcon(row.entry.mix)) or ""
     if row.entry.orderID then mix = mix .. " (order)" end
+    if row.entry.forKey then mix = mix .. " for " .. CharName(row.entry.forKey) end
     return icon .. name .. mix
 end
 
@@ -977,6 +1083,10 @@ end
 function addon:BlockedLabel(s)
     if s.orderReady then return "Craft in order window", "profit" end
     if s.orderBlocked then return "Queued as an order", "warning" end
+    -- A material made on another character (Crafts.lua's CraftStepState)
+    if s.madeBy then
+        return (s.mailFrom and "Mail from " or "Made on ") .. CharName(s.madeBy), "muted"
+    end
     local blocker = s.blockers and s.blockers[1] or ""
     -- Short on concentration beats a missing station: walking to the
     -- table wouldn't let it craft (user, 2026-10-16)
@@ -1155,7 +1265,8 @@ function addon:QueueNextRow(q)
                 here = here or row
             elseif s.enabled then
                 open = open or row
-            elseif WaitsOnConcentration(s) then
+            elseif WaitsOnConcentration(s) or s.madeBy then
+                -- Nothing to do here either: another character makes it
                 waiting = waiting or row
             else
                 if not open and not stuck then station = row end
@@ -1407,6 +1518,9 @@ local function UpdatePanel()
     for _, e in ipairs(Queue(addon.charKey) or {}) do
         if not e.stockID then crafting = crafting + 1 end
     end
+    -- Made here for another character's queue counts too: Mahdaxi had
+    -- only Mordraxia's Iron Buckle to make and no panel (user, 2026-11-23)
+    if crafting == 0 then crafting = #ForOthers(addon.charKey) end
     if crafting == 0 then
         -- Multicraft can fill the last entry before the game's batch ends;
         -- it keeps crafting (materials were bought for the unlucky case),

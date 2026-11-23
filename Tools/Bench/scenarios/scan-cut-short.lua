@@ -33,7 +33,7 @@ C_AuctionHouse.GetBrowseResults = function() return results end
 addon:ScanAH()
 bench.Fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
 bench.Advance(1)
-bench.Has("says it came back short", bench.Chat(), "only 29 items came back, so the last scan is kept.", true)
+bench.Has("says it came back short", bench.Chat(), "the AH sent only 29 of the usual ~12,000 items, so the last scan", true)
 bench.Equal("last scan kept", GoldsmithDB.ownScan, before)
 bench.Equal("kept as a failure", GoldsmithDB.scanFail and GoldsmithDB.scanFail.items, 29)
 C_AuctionHouse.GetBrowseResults = oldResults

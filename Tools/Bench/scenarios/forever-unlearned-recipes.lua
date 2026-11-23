@@ -81,8 +81,14 @@ GoldsmithDB.trainerSkill[990250] = 50
 GoldsmithDB.trainerSkill[990290] = 90
 local trainer = Row(50, nil, 80, 100)
 local estimate = Row(nil, 120, 80, 100)
-local kept = addon:KeepWorthLearning({ trainer, estimate, Row(nil, nil, 80, 100), Row(90, nil, 80, 100), Row(nil, 180, 80, 100),
-    Row(50, nil, 80, -5), Row(50, nil, 80, 100, true) })
-bench.Equal("only the two worth learning", #kept, 2)
+GoldsmithDB.trainerSkill[990210] = 110
+local comingUp = Row(90, nil, 80, 100)
+local kept = addon:KeepWorthLearning({ trainer, estimate, Row(nil, nil, 80, 100), comingUp, Row(nil, 180, 80, 100),
+    Row(50, nil, 80, -5), Row(50, nil, 80, 100, true), Row(10, nil, 80, 100) })
+-- Coming up within 25 skill is kept too, red until you have it (2026-11-21)
+bench.Equal("the three worth learning", #kept, 3)
+local keptComingUp = false
+for _, k in ipairs(kept) do if k == comingUp then keptComingUp = true end end
+bench.Check("needs 10 more: kept", keptComingUp)
 bench.Check("sorted by the column, not a trainer's first", not trainer.pinned and not estimate.pinned)
 bench.Done()

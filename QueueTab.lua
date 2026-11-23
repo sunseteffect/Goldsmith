@@ -228,6 +228,10 @@ local function RowTooltip(tooltip, item)
         end
         addon:Explain(tooltip, "Goldsmith shops for your part of the materials (not the customer's). Craft it in the game's crafting orders window; it leaves the queue once crafted. Profit is the commission and rewards less your materials.")
     end
+    if item.entry.forKey then
+        addon:Explain(tooltip, string.format("%s's queue needs it made here. Craft it, then mail it from the mailbox.",
+            CharName(item.entry.forKey)))
+    end
     local plan = item.plan
     local made = item.entry.made or 0
     tooltip:AddDoubleLine("To make", made > 0 and string.format("%d more (%d of %d made)", item.remaining, made,
@@ -286,6 +290,10 @@ local function RowTooltip(tooltip, item)
         for _, line in ipairs(s.blockers) do addon:AddShoppingBlocker(tooltip, line, item.plan) end
     end
     tooltip:AddLine(" ")
+    if item.entry.forKey then
+        addon:ClickHint(tooltip, "Click to open its plan.")
+        return
+    end
     addon:ClickHint(tooltip, "Click to open its plan (change how many there). Right-click to move or remove it.")
 end
 
@@ -293,6 +301,11 @@ local function RowMenu(item)
     local key = view.q.charKey
     MenuUtil.CreateContextMenu(UIParent, function(_, root)
         root:CreateTitle(item.recipe and item.recipe.outputName or "Queued craft")
+        -- Worked out from their queue (Queue.lua's ForOthers): changed there
+        if item.entry.forKey then
+            root:CreateTitle(string.format("For %s's queue: change it there", CharName(item.entry.forKey)))
+            return
+        end
         if item.entry.stockID then
             root:CreateButton("Change how many", function()
                 addon:AskStockUp(key, item.entry.stockID, item.stockName, item.entry.quantity)

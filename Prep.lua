@@ -201,7 +201,11 @@ end
 -- Every quality a slot takes counts, to be safe.
 local function QueueNeeds()
     local needs = {}
-    for _, e in ipairs(addon:GetQueue(addon.charKey)) do
+    -- With what's made here for other characters' queues
+    local entries = {}
+    for _, e in ipairs(addon:GetQueue(addon.charKey)) do table.insert(entries, e) end
+    for _, e in ipairs(addon.QueueForOthers and addon:QueueForOthers() or {}) do table.insert(entries, e) end
+    for _, e in ipairs(entries) do
         local remaining = math.max((e.quantity or 0) - (e.made or 0), 0)
         if e.recipeID and remaining > 0 then
             local ok, schematic = pcall(C_TradeSkillUI.GetRecipeSchematic, e.recipeID, false)

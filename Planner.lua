@@ -55,6 +55,35 @@ local function SalvagerElsewhere(profession)
     return false
 end
 
+-- A material crafted on another of your characters: the plan's character
+-- doesn't know its recipe and another does (the warrior's Iron Buckle in
+-- the mage's Spider Belt; user, 2026-11-22: "on my warrior i don't see
+-- anything in goldsmith telling me i need to craft these"). Unlike
+-- salvage it's picked on price: the queue puts it on their queue
+-- (Queue.lua's BuildQueue) and the mailbox panel sends it over. Returns
+-- their key, or nil when the plan's character knows it or no counted
+-- character does. preferred: a tier row's crafter, when they know it.
+local function MakerElsewhere(recipeID, preferred)
+    if addon:UsingTourData() then return nil end
+    local c = addon:StatsChar()
+    local own = c and KeyOf(c) or addon.charKey
+    if addon:KnowsRecipe(recipeID, own) then return nil end
+    local knowers = {}
+    for key, other in pairs(GoldsmithDB.characters) do
+        if key ~= own and other.knownRecipes and other.knownRecipes[recipeID] and addon:IsCharacterIncluded(key) then
+            if key == preferred then return key end
+            table.insert(knowers, key)
+        end
+    end
+    if #knowers <= 1 then return knowers[1] end
+    local best = addon:GetCrafter(recipeID)
+    for _, key in ipairs(knowers) do
+        if key == best then return key end
+    end
+    table.sort(knowers)
+    return knowers[1]
+end
+
 -- What can be salvaged depends on the character, so the caches below keep
 -- an answer per set of professions (the plan's character)
 function addon:SalvageKey()
@@ -871,9 +900,14 @@ local function BuildNode(itemID, name, need, depth, ctx, quality, gold)
         LimitByConcentration(node, ctx, (GetCraftNumbers(node.best.recipe)))
     end
     local best = node.best
+    -- Made on another character (MakerElsewhere): its materials are theirs
+    -- to get on their queue, not this plan's to buy
+    if best and best.method == "Craft" and best.recipe and node.toGet > 0 then
+        node.madeBy = MakerElsewhere(best.recipe.recipeID, best.crafterKey)
+    end
     local onPath = best and (best.method == "Craft" or best.method == "Mill") and not ctx.path[itemID]
     if onPath then ctx.path[itemID] = true end
-    if best and best.method == "Craft" and node.toGet > 0 then
+    if best and best.method == "Craft" and node.toGet > 0 and not node.madeBy then
         local outputQty, slots = GetCraftNumbers(best.recipe)
         local crafts = WholeCrafts(node.craftItems or node.toGet, SurePerCraft(best.recipe, outputQty))
         for _, s in ipairs(slots) do

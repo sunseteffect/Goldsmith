@@ -811,6 +811,12 @@ function addon:CreateWindow()
     -- Clicking the tab you're on takes it back to its home view (e.g. from a
     -- craft plan to the Crafts list)
     local ResetView, LeaveView -- defined below
+    -- Forever: the trade company's tab after Items, named for your
+    -- faction's (TradeTab.lua; user, 2026-11-20)
+    if addon.isForever and not TABS.trade then
+        TABS.trade = true
+        table.insert(TABS, 6, { key = "trade", label = addon:TradeCompanyName() })
+    end
     local tabBar = UI.TabBar(tabArea, TABS, function(key)
         if key == ui.tab then ResetView(key) else LeaveView(ui.tab) end
         ui.tab = key
@@ -859,6 +865,36 @@ function addon:CreateWindow()
         headerLine:Hide()
     end
 
+    -- Settings > Display > Trade company off hides its tab, the next tab
+    -- moving up (user, 2026-11-20: "people that don't care about it")
+    function addon:UpdateTradeTab()
+        local index
+        for i, tab in ipairs(TABS) do if tab.key == "trade" then index = i end end
+        if not index then return end
+        local on = addon:Setting("tradeRep") ~= false
+        local nextTab, prevTab = TABS[index + 1], TABS[index - 1]
+        local button = tabBar.buttons.trade
+        button:SetShown(on and not game)
+        if nextTab then
+            local after = tabBar.buttons[nextTab.key]
+            after:ClearAllPoints()
+            after:SetPoint("LEFT", on and button or tabBar.buttons[prevTab.key], "RIGHT", 2, 0)
+        end
+        if game then
+            frame.Tabs[index]:SetShown(on)
+            if frame.Tabs[index + 1] then
+                frame.Tabs[index + 1]:ClearAllPoints()
+                frame.Tabs[index + 1]:SetPoint("TOPLEFT", frame.Tabs[on and index or index - 1], "TOPRIGHT", 3, 0)
+            end
+        end
+        if not on and ui.tab == "trade" then
+            ui.tab = "overview"
+            tabBar:Select("overview")
+        end
+        if frame:IsShown() and Refresh then Refresh() end
+    end
+    addon:UpdateTradeTab()
+
     -- Settings: at the right end of the tabs, under the close button (user,
     -- 2026-10-06: the header was crowded). The panel opens below the tabs,
     -- so the button stays visible to close it again.
@@ -904,6 +940,14 @@ function addon:CreateWindow()
     filterChip:HookScript("OnLeave", function(self) self:SetBackdropBorderColor(addon:Color("borderGold")) end)
     filterChip.label:SetTextColor(addon:Color("gold"))
     filterChip:SetPoint("RIGHT", settingsButton, "LEFT", -8, 0)
+    -- Forever's tabs reach the Settings button (the trade company's long
+    -- name): the chip covered History (user, 2026-11-20). It goes in the
+    -- header after the date dropdown there, where Forever has no
+    -- expansion filter. The game's tabs hang under the window: room there.
+    if addon.isForever and not game then
+        filterChip:ClearAllPoints()
+        filterChip:SetPoint("LEFT", expansionButton, "RIGHT", 12, 0)
+    end
     filterChip:SetFrameLevel(tabBar:GetFrameLevel() + 5)
     filterChip:Hide()
     UI.SetTooltip(filterChip, function(tooltip)
@@ -1164,7 +1208,7 @@ function addon:CreateWindow()
         if not frame:IsShown() then return end
         local valid = false
         for _, tab in ipairs(TABS) do
-            if tab.key == ui.tab then valid = true end
+            if tab.key == ui.tab and not (tab.key == "trade" and addon:Setting("tradeRep") == false) then valid = true end
         end
         if not valid then ui.tab = "overview" end
 

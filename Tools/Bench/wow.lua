@@ -387,6 +387,11 @@ for _, n in ipairs({ "AuctionHouseFrame", "ProfessionsFrame", "MailFrame", "Merc
 end
 ProfessionsFrame.CraftingPage = Widget("Frame", nil, ProfessionsFrame)
 ProfessionsFrame.CraftingPage.SchematicForm = Widget("Frame", nil, ProfessionsFrame.CraftingPage)
+-- The recipe the window shows: picked with the page's SelectRecipe (a
+-- recipe info table, as the game's), nil until then
+local shownRecipe
+rawset(ProfessionsFrame.CraftingPage, "SelectRecipe", function(_, info) shownRecipe = info end)
+rawset(ProfessionsFrame.CraftingPage.SchematicForm, "GetRecipeInfo", function() return shownRecipe end)
 ProfessionsFrame.OrdersPage = Widget("Frame", nil, ProfessionsFrame)
 AuctionHouseFrame.CommoditiesBuyFrame = Widget("Frame", nil, AuctionHouseFrame)
 AuctionHouseFrame.ItemBuyFrame = Widget("Frame", nil, AuctionHouseFrame)
@@ -810,7 +815,7 @@ C_AuctionHouse = {
     RequestMoreCommoditySearchResults = function() return false end,
     GetBrowseResults = function() return {} end,
     HasFullBrowseResults = function() return true end,
-    RequestMoreBrowseResults = function() end,
+    RequestMoreBrowseResults = function() Record("RequestMoreBrowseResults") end,
     QueryOwnedAuctions = function() Record("QueryOwnedAuctions") end,
     GetOwnedAuctions = function() return world.ownedAuctions or {} end,
     GetNumOwnedAuctions = function() return #(world.ownedAuctions or {}) end,
@@ -888,6 +893,12 @@ SendMail = function(to, subject, body)
     local sent = world.sendItems
     world.sentMail = world.sentMail or {}
     table.insert(world.sentMail, { to = to, subject = subject, items = sent })
+    -- world.sendEmptiesAtOnce: the mail is emptied before SendMail returns,
+    -- and says so, before any hook on it runs
+    if world.sendEmptiesAtOnce then
+        world.sendItems = {}
+        _G.BenchFire("MAIL_SEND_INFO_UPDATE")
+    end
     C_Timer.After(0.5, function()
         world.sendItems = {}
         for _, it in pairs(sent) do

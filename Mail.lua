@@ -242,6 +242,9 @@ local function Send(job)
         return
     end
     sending = true
+    -- Counted as in their mail now, while the attachments are surely
+    -- there (Shop.lua)
+    if addon.RecordMailSend then addon:RecordMailSend(job.name) end
     SendMail(job.name, SendMailSubjectEditBox:GetText() ~= "" and SendMailSubjectEditBox:GetText() or SUBJECT, "")
     Update()
 end

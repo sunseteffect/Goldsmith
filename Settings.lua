@@ -39,6 +39,9 @@ local UI = addon.UI
 -- here: GoldsmithDB.characters[key].leaveBank (Planner.lua UsesBank).
 --   flipMin     - copper an item must make each to show in Buy to vendor
 --                 (Scan.lua, Forever only; user, 2026-11-05)
+--   tradeRep    - Forever's trade company: its tab and the writ and crate
+--                 lines on hovers (TradeTab.lua, Crates.lua). Off for
+--                 players who don't care for the rep (user, 2026-11-20)
 --   auctionatorButton - Send to Auctionator on the queue and plans. Off by
 --                 default: Buy next does the shopping, with its price
 --                 warnings, and one way to shop is clearer (user,
@@ -841,6 +844,8 @@ end
 -- on in retail, which happens after this file loads.
 local function BuildMinLine(forever)
     if forever then DEFAULTS.minLine, DEFAULTS.flipMin = 0.005, 50 end
+    -- Forever only, so retail's count of settings leaves it out
+    if forever then DEFAULTS.tradeRep = true end
     CHOICES.minLine = {}
     for _, value in ipairs(forever and { 0, 0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 5, 10 } or { 0, 5, 10, 25, 50, 100 }) do
         table.insert(CHOICES.minLine, { value = value,
@@ -987,6 +992,11 @@ local HELP = {
         "Scans when you open the AH and the last scan is over an hour old. About a minute; you can keep using the AH.",
         "If Auctionator scans too, Goldsmith reads its scan instead. Needs Auction House scan on.",
     },
+    tradeRep = {
+        "Trade company",
+        "The Durotar Supply & Logistics (or Azeroth Commerce Authority) tab, and what Craftsman's Writs and Waylaid Crates cost and give on their hovers.",
+        "Off hides them, if you don't do writs or crates.",
+    },
     flipMin = {
         "Buy to vendor minimum",
         "An item must make at least this much each to show in Buy to vendor. Stacks count each item, not the stack.",
@@ -1100,6 +1110,7 @@ local PAGES = {
 if addon.isForever then
     for _, page in ipairs(PAGES) do
         if page.key == "prices" then table.insert(page.rows, "flipMin") end
+        if page.key == "display" then table.insert(page.rows, "tradeRep") end
     end
 end
 local PAGE_BY_KEY, PAGE_OF_ROW = {}, {}
@@ -1234,7 +1245,7 @@ end
 
 local function CharacterLabel(entry)
     local c = entry.data
-    local realm = c.realm ~= GetRealmName() and (" (" .. (c.realm or "?") .. ")") or ""
+    local realm = c.realm ~= addon:RealmName() and (" (" .. (c.realm or "?") .. ")") or ""
     return (c.name or entry.key) .. realm .. (entry.key == addon.charKey and ", you" or "")
 end
 
@@ -1550,6 +1561,9 @@ function addon:CreateSettingsPanel(parent)
         function() if addon.UpdateCraftCostLines then addon:UpdateCraftCostLines() end end)
     rows.showMinimap = ToggleRow(content, panel, "showMinimap", "Minimap button", "A button by the minimap that opens Goldsmith.",
         function() addon:UpdateMinimapButton() end)
+    rows.tradeRep = ToggleRow(content, panel, "tradeRep", "Trade company",
+        "The " .. addon:TradeCompanyName() .. " tab, and writ and crate costs on hovers.",
+        function() if addon.UpdateTradeTab then addon:UpdateTradeTab() end end)
 
     rows.chat = ChoiceRow(content, panel, "chat", "Chat messages", "What Goldsmith says in chat as things happen.")
     rows.sounds = ToggleRow(content, panel, "sounds", "Sounds", "A sound when Goldsmith stops you, so you look first.",
@@ -2017,7 +2031,7 @@ local FOREVER_HELP = {
     ["In the game's windows"] = "Under the reagents in a profession window, Goldsmith shows what your materials cost and the profit, the same as on Crafts; hover it for the breakdown.",
     ["Sales outside the AH"] = "Items you sell to a player for gold in the trade window count as sales: in your profit, with no AH cut. Items you get in the trade count at their AH price. Trades with your own characters and enchants for a tip don't count. AH purchases you sell to a vendor count too, under From vendor flips in Stats.\n\nBuy to vendor lists items selling under vendor price for 5 minutes after a scan. Click one to load it, click again to buy it at the scan's price.\n\nItem auctions need whole silver: the AH drops a price with copper in it, and Goldsmith tells you.",
     ["If you already use TSM"] = "Not needed: Goldsmith scans the AH itself. If TSM works in Forever and is installed, Goldsmith uses its prices between your scans.",
-    ["Item tooltips"] = "Show your cost, profit and break-even price. Hold Shift for each material's cost. A Waylaid Crate's says what filling it costs at today's prices, each way cheapest first. Settings > Item tooltips makes them shorter or turns them off.",
+    ["Item tooltips"] = "Show your cost, profit and break-even price. Hold Shift for each material's cost. A Waylaid Crate's says what filling it costs at today's prices, each way cheapest first. A Craftsman's Writ's says what completing it costs, the rep and where it's handed in. Settings > Item tooltips makes them shorter or turns them off.",
 }
 
 -- The Help page in Settings: each section's heading and text, then the

@@ -69,7 +69,7 @@ function addon:CreateLedger(store)
                 totalCopper = totalCopper,
                 timestamp = time(),
                 character = addon:PlayerName(),
-                realm = GetRealmName(),
+                realm = addon:RealmName(),
             }
             for k, v in pairs(extra or {}) do e[k] = v end
             table.insert(entries, e)
@@ -99,7 +99,7 @@ function addon:CreateLedger(store)
                 totalCopper = totalCopper,
                 timestamp = time(),
                 character = addon:PlayerName(),
-                realm = GetRealmName(),
+                realm = addon:RealmName(),
             }
             for k, v in pairs(extra or {}) do e[k] = v end
             table.insert(entries, e)

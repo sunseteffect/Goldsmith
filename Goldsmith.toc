@@ -42,6 +42,7 @@ Mail.lua
 Bank.lua
 PostInfo.lua
 Items.lua
+TradeTab.lua
 History.lua
 CharactersTab.lua
 StatsTab.lua

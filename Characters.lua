@@ -74,8 +74,36 @@ function addon:PlayerNameReady()
     return type(surname) == "string" and surname ~= ""
 end
 
+-- The realm's name. Forever stopped giving it on 2026-11-20 (GetRealmName
+-- and GetNormalizedRealmName both ""), so the mage was saved again as
+-- "Name-": its new Enchanting skill, purchases and not-learned recipes
+-- split off from the old record and today's scans looked like another
+-- realm's (user, 2026-11-20). A blank one is the realm this character was
+-- saved on before, else the last one the game gave, else the most
+-- recently seen character's.
+local knownRealm
+function addon:RealmName()
+    local realm = GetRealmName and GetRealmName()
+    if type(realm) == "string" and realm ~= "" then
+        if GoldsmithDB then GoldsmithDB.lastRealm = realm end
+        return realm
+    end
+    if knownRealm then return knownRealm end
+    local name = addon:PlayerName()
+    local own, ownSeen, recent, recentSeen
+    for _, c in pairs(GoldsmithDB and GoldsmithDB.characters or {}) do
+        if type(c.realm) == "string" and c.realm ~= "" then
+            local seen = c.lastSeen or 0
+            if name and c.name == name and (not own or seen > ownSeen) then own, ownSeen = c.realm, seen end
+            if not recent or seen > recentSeen then recent, recentSeen = c.realm, seen end
+        end
+    end
+    if own then knownRealm = own end
+    return own or (GoldsmithDB and GoldsmithDB.lastRealm) or recent or ""
+end
+
 function addon:CharKey()
-    return (addon:PlayerName() or "Unknown") .. "-" .. (GetRealmName() or "Unknown")
+    return (addon:PlayerName() or "Unknown") .. "-" .. addon:RealmName()
 end
 
 -- The first word of a name: the first name of "Namo Dormammu"
@@ -107,7 +135,7 @@ end
 
 -- Whether a ledger or gathering entry is the logged-in character's
 function addon:IsMyEntry(e)
-    return e.character ~= nil and addon:CharKeyFor(e.character, e.realm or GetRealmName()) == addon.charKey
+    return e.character ~= nil and addon:CharKeyFor(e.character, e.realm or addon:RealmName()) == addon.charKey
 end
 
 -- Which of your characters a typed or shown name means (mail, trades), or
@@ -174,6 +202,90 @@ local function ClaimFirstNameRecord(key, name, first, realm)
     if old == key or not c or (c.name and c.name ~= first) then return end
     RenameKey(old, key)
     c.name = name
+end
+
+-- Fields that are a snapshot read again at login (professions, bags, AH
+-- listings): the newer record's whole table wins. Others are merged entry
+-- by entry, the newer record winning ties.
+local SNAPSHOT_FIELDS = { professions = true, stock = true, auctions = true, concentration = true }
+
+local function MergeCharacter(from, into)
+    local newer = (from.lastSeen or 0) > (into.lastSeen or 0)
+    for field, v in pairs(from) do
+        if field ~= "name" and field ~= "realm" then
+            local have = into[field]
+            if type(v) == "table" and type(have) == "table" then
+                if SNAPSHOT_FIELDS[field] then
+                    if newer then into[field] = v end
+                else
+                    for k, vv in pairs(v) do
+                        if have[k] == nil or newer then have[k] = vv end
+                    end
+                end
+            elseif have == nil or newer then
+                into[field] = v
+            end
+        end
+    end
+end
+
+-- Records saved with a blank realm (RealmName above) go back to their
+-- realm: the character merged into its old record (or moved, if it had
+-- none), every saved mention of the "Name-" key renamed, and ledger,
+-- gathering and scan records with a blank realm or realm group filled in.
+local function RepairBlankRealms()
+    local blanks = {}
+    for k, c in pairs(GoldsmithDB.characters) do
+        if c.realm == "" or k:sub(-1) == "-" then table.insert(blanks, k) end
+    end
+    local hasBlankGroup = GoldsmithDB.ownScan and GoldsmithDB.ownScan.group == ""
+    if #blanks == 0 and not hasBlankGroup then return end
+
+    local realmOf, oneRealm = {}, nil
+    for _, k in ipairs(blanks) do
+        local c = GoldsmithDB.characters[k]
+        local name = c.name or k:sub(1, -2)
+        local target, targetKey
+        for k2, c2 in pairs(GoldsmithDB.characters) do
+            if k2 ~= k and c2.name == name and type(c2.realm) == "string" and c2.realm ~= ""
+                and (not target or (c2.lastSeen or 0) > (target.lastSeen or 0)) then
+                target, targetKey = c2, k2
+            end
+        end
+        local realm = target and target.realm or addon:RealmName()
+        if realm ~= "" then
+            GoldsmithDB.characters[k] = nil
+            if target then
+                MergeCharacter(c, target)
+            else
+                targetKey = name .. "-" .. realm
+                c.realm = realm
+                GoldsmithDB.characters[targetKey] = c
+            end
+            RenameKey(k, targetKey)
+            realmOf[name] = realm
+            if oneRealm == nil then oneRealm = realm elseif oneRealm ~= realm then oneRealm = false end
+        end
+    end
+    if oneRealm == nil then oneRealm = addon:RealmName() end
+    if oneRealm == "" then oneRealm = false end
+
+    -- Scans and prices were saved under realm group "" (RealmGroup)
+    local group = oneRealm and (oneRealm:gsub("%s", ""))
+    local seen = {}
+    local function Walk(t)
+        if seen[t] then return end
+        seen[t] = true
+        if t.realm == "" then
+            local realm = (type(t.character) == "string" and realmOf[t.character]) or oneRealm
+            if realm then t.realm = realm end
+        end
+        if t.group == "" and group then t.group = group end
+        for _, v in pairs(t) do
+            if type(v) == "table" then Walk(v) end
+        end
+    end
+    Walk(GoldsmithDB)
 end
 
 local function NewCharacter(name, realm)
@@ -1165,15 +1277,16 @@ function addon:InitializeCharacters()
     GoldsmithDB.characters = GoldsmithDB.characters or {}
     GoldsmithDB.warbandGold = GoldsmithDB.warbandGold or {}
     GoldsmithDB.warbandStock = GoldsmithDB.warbandStock or {}
+    RepairBlankRealms()
     local key = addon:CharKey()
     local name, first = addon:PlayerName()
     if not GoldsmithDB.characters[key] and name and name ~= first then
-        ClaimFirstNameRecord(key, name, first, GetRealmName())
+        ClaimFirstNameRecord(key, name, first, addon:RealmName())
     end
     keyFor = {}
     local c = GoldsmithDB.characters[key]
     if not c then
-        c = NewCharacter(name, GetRealmName())
+        c = NewCharacter(name, addon:RealmName())
         GoldsmithDB.characters[key] = c
     end
     EnsureFields(c)

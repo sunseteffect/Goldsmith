@@ -32,4 +32,19 @@ bench.Equal("first drop under half: last price kept", first, 2000)
 local second = PageScan({ 2000, 400, 30 })
 bench.Check("second scan ran", GoldsmithDB.ownScan.time >= time() - 60, table.concat(bench.Chat(), " / "))
 bench.Equal("already kept: the new lowest", second, 400)
+
+-- Kept no higher than the usual price: Bronze Mace kept at 28s from a
+-- part-read full scan while 11 sat at 13s, its usual (2026-11-20)
+local function SavedDays(price)
+    local days = {}
+    for d = 1, 5 do days[date("%Y-%m-%d", time() - d * 86400)] = price end
+    GoldsmithDB.priceHistory = GoldsmithDB.priceHistory or {}
+    GoldsmithDB.priceHistory[ITEM] = days
+end
+SavedDays(400)
+bench.Equal("usual is the new lowest: not kept", PageScan({ 2000, 2000, 66 }), 400)
+SavedDays(1300)
+bench.Equal("usual between: kept at the usual", PageScan({ 2000, 2000, 66 }), 1300)
+SavedDays(2500)
+bench.Equal("usual above: the last price kept", PageScan({ 2000, 2000, 66 }), 2000)
 bench.Done()
