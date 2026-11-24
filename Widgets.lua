@@ -401,17 +401,36 @@ function UI.TooltipTable(tooltip, title, columns, rows)
     tooltip:SetMinimumWidth(x + 24)
 end
 
--- What an item does, as the game's own tooltip says it: its green lines
--- ("Use: Drink to increase your primary statâ€¦", "Equip: â€¦"). Kept per
--- item once read. Returns a list of lines, or nil (none, or the game
--- hasn't loaded the item yet: it's asked for, so the next hover has it).
+-- What an item does, as the game's own tooltip says it. Gear gets the
+-- whole tooltip (slot, armor, stats, level), as in your bags: two Forever
+-- Golden Scale Gauntlets share a name but not their stats, and only the
+-- green Equip line showed (user, 2026-11-24). Anything else gets its green
+-- lines ("Use: Drink to increase your primary stat…", "Equip: …"). Kept
+-- per item once read. Returns a list of { left, right, color, rightColor }
+-- (colors { r, g, b }), or nil (none, or the game hasn't loaded the item
+-- yet: it's asked for, so the next hover has it).
 local descriptions = {}
 
-local function IsGreen(color)
-    if type(color) ~= "table" or (canaccesstable and not canaccesstable(color)) then return false end
+local function ReadColor(color)
+    if type(color) ~= "table" or (canaccesstable and not canaccesstable(color)) then return nil end
     local r, g, b = color.r, color.g, color.b
-    if issecretvalue and (issecretvalue(r) or issecretvalue(g) or issecretvalue(b)) then return false end
-    return type(r) == "number" and r < 0.3 and g > 0.8 and b < 0.3
+    if issecretvalue and (issecretvalue(r) or issecretvalue(g) or issecretvalue(b)) then return nil end
+    if type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" then return nil end
+    return { r, g, b }
+end
+
+local function IsGreen(color)
+    return color ~= nil and color[1] < 0.3 and color[2] > 0.8 and color[3] < 0.3
+end
+
+local function ReadText(text)
+    if type(text) ~= "string" or (issecretvalue and issecretvalue(text)) or text == "" then return nil end
+    return text
+end
+
+local function IsGear(itemID)
+    local equipLoc = C_Item.GetItemInfoInstant and select(4, C_Item.GetItemInfoInstant(itemID))
+    return type(equipLoc) == "string" and equipLoc ~= "" and equipLoc ~= "INVTYPE_NON_EQUIP_IGNORE"
 end
 
 function addon:GetItemDescription(itemID)
@@ -425,13 +444,19 @@ function addon:GetItemDescription(itemID)
     end
     local ok, data = pcall(C_TooltipInfo.GetItemByID, itemID)
     if not ok or type(data) ~= "table" or (canaccesstable and not canaccesstable(data)) then return nil end
+    local gear = IsGear(itemID)
+    local sellPrice = Enum and Enum.TooltipDataLineType and Enum.TooltipDataLineType.SellPrice
     local lines = {}
     for i, line in ipairs(data.lines or {}) do
-        local text = line.leftText
-        -- The first line is the name
-        if i > 1 and type(text) == "string" and not (issecretvalue and issecretvalue(text)) and text ~= ""
-            and IsGreen(line.leftColor) then
-            table.insert(lines, text)
+        local left, color = ReadText(line.leftText), ReadColor(line.leftColor)
+        -- The first line is the name; the sell price isn't the item's
+        if i > 1 and left and not (sellPrice and line.type == sellPrice) and not left:find("^Sell Price") then
+            if gear then
+                table.insert(lines, { left = left, right = ReadText(line.rightText), color = color or { 1, 1, 1 },
+                                      rightColor = ReadColor(line.rightColor) or { 1, 1, 1 } })
+            elseif IsGreen(color) then
+                table.insert(lines, { left = left, color = color })
+            end
         end
     end
     if #lines == 0 then return nil end
@@ -453,10 +478,17 @@ function addon:ClickHint(tooltip, text, always) Hint(tooltip, text, always, "hin
 function addon:RightClickHint(tooltip, text, always) Hint(tooltip, text, always, "hintRight") end
 function addon:ShiftClickHint(tooltip, text, always) Hint(tooltip, text, always, "hintShift") end
 
--- Adds an item's description lines (green, wrapped) to a hover
+-- Adds an item's description lines (in the game's colors, wrapped) to a
+-- hover
 function addon:AddItemDescription(tooltip, itemID)
-    for _, text in ipairs(addon:GetItemDescription(itemID) or {}) do
-        tooltip:AddLine(text, 0.1, 1, 0.1, true)
+    for _, line in ipairs(addon:GetItemDescription(itemID) or {}) do
+        local c = line.color
+        if line.right then
+            local rc = line.rightColor
+            tooltip:AddDoubleLine(line.left, line.right, c[1], c[2], c[3], rc[1], rc[2], rc[3])
+        else
+            tooltip:AddLine(line.left, c[1], c[2], c[3], true)
+        end
     end
 end
 
