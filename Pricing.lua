@@ -3916,6 +3916,38 @@ function addon:OtherTooltipHasPrice()
     return not ok or on == true
 end
 
+-- Whether the hovered copy says it's bound to you ("Soulbound", "Account
+-- Bound", "Warbound..."): a bind-on-equip item once worn can't be listed
+-- any more, though its kind can. Read from the hover's data, else its own
+-- first lines (a secret text is skipped).
+local boundTexts
+local function ShowsBound(tooltip, data)
+    if not boundTexts then
+        boundTexts = {}
+        for _, key in ipairs({ "ITEM_SOULBOUND", "ITEM_ACCOUNTBOUND", "ITEM_BNETACCOUNTBOUND",
+            "ITEM_ACCOUNTBOUND_UNTIL_EQUIP", "ITEM_BIND_TO_ACCOUNT", "ITEM_BIND_TO_BNETACCOUNT" }) do
+            if type(_G[key]) == "string" then boundTexts[_G[key]] = true end
+        end
+    end
+    local function Bound(text)
+        local ok, found = pcall(function() return type(text) == "string" and boundTexts[text] end)
+        return ok and found
+    end
+    for i, line in ipairs(type(data.lines) == "table" and data.lines or {}) do
+        if i > 6 then break end
+        if Bound(line.leftText) then return true end
+    end
+    local name = tooltip.GetName and tooltip:GetName()
+    local count = tooltip.NumLines and tooltip:NumLines()
+    if type(name) ~= "string" or type(count) ~= "number" then return false end
+    for i = 2, math.min(count, 6) do
+        local text = _G[name .. "TextLeft" .. i]
+        local ok, value = pcall(function() return text and text:GetText() end)
+        if ok and Bound(value) then return true end
+    end
+    return false
+end
+
 local function AddTooltipLines(tooltip, data)
     if tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip then return end
     if not addon.ledger or not data or not data.id then return end
@@ -3964,8 +3996,12 @@ local function AddTooltipLines(tooltip, data)
     -- AH price plus the cut, and any sale is gold you didn't have
     -- (Nocturnal Lotus from a payout bag, 2026-10-09). First and in gold:
     -- the line most looked at (user, 2026-11-10: "i find myself mostly
-    -- look at break even cost")
-    if not short then
+    -- look at break even cost"). Not for something that can't go on the
+    -- AH: a bind-on-pickup kind, or this copy bound to you (a friend's worn
+    -- Sage's Gloves of the Prophet said "break-even on yours", 2026-11-24).
+    -- What yours cost you still shows.
+    local listable = addon:CanAuction(data.id) ~= false and not ShowsBound(tooltip, data)
+    if not short and listable then
         local BR, BG, BB = 1, 0.82, 0
         if own and own > 0 and ownSource ~= "gathered" then
             tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r break-even on yours",
