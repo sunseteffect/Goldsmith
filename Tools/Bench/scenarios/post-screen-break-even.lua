@@ -49,6 +49,7 @@ price = 500
 
 -- Auctionator's Selling tab: its sale item frame and AuctionatorPostButton
 local sale = CreateFrame("Frame", nil, AuctionHouseFrame)
+sale.TitleArea = false -- no title line: under the Post button (the title line is below)
 _G.AuctionatorPostButton = CreateFrame("Button", nil, sale)
 sale.itemInfo = { location = item }
 sale.Price = { GetAmount = function() return 450 end }
@@ -63,4 +64,58 @@ bench.HasNot("Auctionator: one line", atext, "\n", true)
 sale.itemInfo = nil
 addon.UpdatePostInfo()
 bench.Equal("Auctionator, no item: nothing", #bench.TextOf(sale), 0)
+
+-- Auctionator's title line: the text sits just left of the refresh button
+-- and gets shorter when a long item name leaves less room (user,
+-- 2026-11-24: it ran over the refresh button and off the window)
+local sale2 = CreateFrame("Frame", nil, AuctionHouseFrame)
+sale2.TitleArea = CreateFrame("Frame", nil, sale2)
+local title = sale2.TitleArea:CreateFontString()
+sale2.TitleArea.Text = title
+title._left = 10
+local refresh = CreateFrame("Button", nil, sale2)
+refresh:SetPoint("TOPRIGHT", sale2, "TOPRIGHT", 110, 0)
+refresh._left = 700
+_G.AuctionatorPostButton = CreateFrame("Button", nil, sale2)
+sale2.itemInfo = { location = item }
+sale2.Price = { GetAmount = function() return 450 end }
+sale2.Quantity = { GetNumber = function() return 5 end }
+sale:Hide()
+sale2:Show()
+
+-- Goldsmith's line: every text on the frame but the title
+local function Shown()
+    for _, t in ipairs(bench.TextOf(sale2)) do
+        if t ~= bench.wow.Strip(title._text) then return t end
+    end
+    return ""
+end
+
+title:SetText("Bench Bag")
+addon.UpdatePostInfo()
+local line
+for _, child in ipairs(sale2._children) do
+    if child._kind == "FontString" and child ~= title then line = child end
+end
+bench.Equal("Auctionator: right of the line, by the refresh button",
+    line and select(2, line:GetPoint(1)), refresh)
+bench.Has("short name: the full text", Shown(), "Goldsmith break-even", true)
+
+-- Longer and longer names: what's shown always fits before the refresh
+-- button, until only the break-even is left
+local sawShort, sawBreakEvenOnly = false, false
+for length = 10, 100, 2 do
+    title:SetText(string.rep("x", length))
+    addon.UpdatePostInfo()
+    local shown = Shown()
+    local room = 700 - 8 - (10 + length * 6) - 16
+    local onlyBreakEven = not shown:find("each", 1, true)
+    if not shown:find("Goldsmith", 1, true) then sawShort = true end
+    if onlyBreakEven then sawBreakEvenOnly = true end
+    if not (#shown * 6 <= room or onlyBreakEven) then
+        bench.Check("name of " .. length .. ": fits", false, #shown * 6 .. " px in " .. room)
+    end
+end
+bench.Check("long names: shorter text", sawShort)
+bench.Check("very long names: just the break-even", sawBreakEvenOnly)
 bench.Done()
