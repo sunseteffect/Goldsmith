@@ -211,9 +211,13 @@ function addon:CreateLedger(store)
                 sales = 0, soldCost = 0, deposits = 0, spent = 0,
                 profitSales = 0, unknownSales = 0, estimated = false,
                 count = 0,
+                -- which items those sales were, so the Overview can name them:
+                -- names by their latest sale, oldest first, and sales of each
+                unknownNames = {}, unknownCounts = {},
                 -- refunds only known for sales recorded since refunds were saved
                 refunds = 0, refundsKnown = true,
             }
+            local unknownLast = {} -- name -> where its latest sale is in entries
             for i, e in ipairs(entries) do
                 if i % 4 == 0 then addon:Yield() end
                 if (prof == "All" or e.profession == prof) and (not since or e.timestamp >= since) then
@@ -238,6 +242,12 @@ function addon:CreateLedger(store)
                             s.profitSales = s.profitSales + e.totalCopper
                         else
                             s.unknownSales = s.unknownSales + 1
+                            local name = e.item or "?"
+                            if not s.unknownCounts[name] then
+                                table.insert(s.unknownNames, name)
+                            end
+                            s.unknownCounts[name] = (s.unknownCounts[name] or 0) + 1
+                            unknownLast[name] = i
                         end
                     elseif e.kind == "DEPOSIT" then
                         s.deposits = s.deposits + e.totalCopper
@@ -246,6 +256,7 @@ function addon:CreateLedger(store)
                     end
                 end
             end
+            table.sort(s.unknownNames, function(a, b) return unknownLast[a] < unknownLast[b] end)
             s.profit = s.profitSales - s.soldCost - s.deposits
             s.margin = s.soldCost > 0 and (s.profit / s.soldCost * 100) or nil
             return s

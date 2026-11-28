@@ -135,9 +135,21 @@ local function FillProfitTile(tile, s, prof)
         tooltip:AddDoubleLine("Sales", Money(s.sales), 0.8, 0.8, 0.8, 1, 1, 1)
         tooltip:AddDoubleLine("What the items sold cost you", "-" .. Money(s.soldCost), 0.8, 0.8, 0.8, 1, 1, 1)
         tooltip:AddDoubleLine("AH deposits", "-" .. Money(s.deposits), 0.8, 0.8, 0.8, 1, 1, 1)
+        -- Named, newest first: "1 sale without cost data left out" didn't
+        -- say which one, and History can't filter for it (user, 2026-11-27)
         if s.unknownSales > 0 then
-            tooltip:AddLine(string.format("%d sale%s without cost data left out.", s.unknownSales,
+            tooltip:AddLine(string.format("%d sale%s left out, no cost known:", s.unknownSales,
                 s.unknownSales == 1 and "" or "s"), 1, 0.6, 0.2, true)
+            local names, shownMax = s.unknownNames or {}, 5
+            for i = #names, math.max(1, #names - shownMax + 1), -1 do
+                local n = s.unknownCounts[names[i]] or 1
+                tooltip:AddLine("  " .. names[i] .. (n > 1 and (" x" .. n) or ""), 1, 1, 1)
+            end
+            if #names > shownMax then
+                tooltip:AddLine(string.format("  +%d more", #names - shownMax), 0.6, 0.6, 0.6)
+            end
+            addon:Explain(tooltip, (s.unknownSales == 1 and "If it was loot, right-click it"
+                or "If one was loot, right-click it") .. " in History and mark it free.")
         end
         if s.estimated then
             addon:Explain(tooltip, "Some older sales use today's cost estimate.", 0.6, 0.6, 0.6, true)
