@@ -1190,6 +1190,26 @@ function addon:Initialize()
     -- After the test switch above, so the test drops it too.
     if addon.isForever then GoldsmithPriceData = nil end
 
+    -- Forever: this character's faction's AH prices in place (Pricing.lua),
+    -- before anything reads them. If the game doesn't say the faction yet,
+    -- once it does, then everything redrawn.
+    if not addon:SwapFactionPrices() then
+        local wait = CreateFrame("Frame")
+        wait:RegisterEvent("PLAYER_ENTERING_WORLD")
+        wait:SetScript("OnEvent", function(f)
+            f:UnregisterAllEvents()
+            if addon:SwapFactionPrices() then
+                GoldsmithDB.priceHistory = GoldsmithDB.priceHistory or {}
+                GoldsmithDB.priceSeen = GoldsmithDB.priceSeen or {}
+                GoldsmithDB.marketHistory = GoldsmithDB.marketHistory or {}
+                GoldsmithDB.orderBooks = GoldsmithDB.orderBooks or {}
+                GoldsmithDB.searchPrices = GoldsmithDB.searchPrices or {}
+                addon:DataChanged()
+                if addon.Refresh then addon.Refresh() end
+            end
+        end)
+    end
+
     -- Fake data from Tools\Stress-Swap.ps1: say so, so nobody plays on it
     if GoldsmithDB.stressTest then
         C_Timer.After(8, function()

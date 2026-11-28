@@ -289,6 +289,20 @@ function addon:BuildBugReport()
     Add("Goldsmith scan: %s", own and string.format("%s, %s, %d items, %d auctions, %ds%s, newest: %s",
         Ago(own.time), tostring(own.method), own.items or 0, own.auctions or 0, own.seconds or 0,
         own.borrowed and ", read Auctionator's" or "", addon:OwnScanIsNewest() and "yes" or "no") or "none yet")
+    local neutral = GoldsmithDB.neutralScan
+    if neutral then
+        Add("Neutral AH scan (kept apart): %s, %s, %d items, %d auctions", Ago(neutral.time), tostring(neutral.method),
+            neutral.items or 0, neutral.auctions or 0)
+    end
+    if GoldsmithDB.pricesFaction then
+        local other = {}
+        for faction, data in pairs(GoldsmithDB.factionPrices or {}) do
+            local scan = data.ownScan
+            table.insert(other, string.format("%s (scan %s)", faction, scan and Ago(scan.time) or "none"))
+        end
+        Add("AH prices for: %s; kept apart: %s", GoldsmithDB.pricesFaction,
+            #other > 0 and table.concat(other, ", ") or "none")
+    end
 
     -- Other addons
     local versions = {}

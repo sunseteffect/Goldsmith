@@ -49,8 +49,8 @@ local SHORT_KEEP = 0.25         -- a scan with under a quarter of the last one's
 -- pause of STEADY seconds read 36,121 listings, half the AH, and the
 -- cheap half was missing (Steel Bar 15s with 66 listed; 3,375 from 8.45s
 -- a few minutes later; Buy next paid 15s; user, 2026-11-18). Short of
--- NEAR_FULL of the most a recent full scan saw, it waits for more (up to
--- ARRIVE_MAX). FULL_SEEN_KEEP full scans' counts are kept.
+-- NEAR_FULL of what recent full scans usually saw, it waits for more (up
+-- to ARRIVE_MAX). FULL_SEEN_KEEP full scans' counts are kept.
 local NEAR_FULL = 0.8
 local FULL_SEEN_KEEP = 5
 local LOW_KEEP = 0.5            -- a page scan's price under half the last one keeps the last
@@ -79,8 +79,33 @@ local AUTO_AFTER = 60 * 60      -- scan on opening the AH when the last is older
 local AUTO_DELAY = 3            -- wait first: Auctionator may be scanning already
 local PANEL_WIDTH = 280
 
-local run       -- the scan in progress: { phase, method, started, ... }
+local run       -- the scan in progress: { phase, method, started, neutral, ... }
 local ahOpen = false
+-- Forever: the neutral AH (Booty Bay, Gadgetzan, Everlook) is a market of
+-- its own, beside your faction's. Its scans and searches went into your
+-- prices (user, 2026-11-24). Told by the auctioneer: UnitFactionGroup
+-- "Horde" at the Horde AH, nil at Booty Bay's (Auctioneer Graves, 15677;
+-- user, 2026-11-25), in any language. Its scans go to
+-- GoldsmithDB.neutralScan, apart from GoldsmithDB.ownScan, for comparing
+-- the two later (Idea Board: Flips between auction houses).
+local neutralAH = false
+function addon:AtNeutralAH() return neutralAH end
+
+-- The realm group a scan's counts are kept under: the neutral AH's apart,
+-- so its item and listing counts aren't held against your faction AH's
+local function ScanGroup()
+    local group = addon:RealmGroup()
+    local neutral
+    if run then neutral = run.neutral else neutral = neutralAH end
+    if group and neutral then return group .. "|neutral" end
+    return group
+end
+
+-- The last scan kept for the AH a scan is at
+local function LastScan(neutral)
+    if neutral then return GoldsmithDB.neutralScan end
+    return GoldsmithDB.ownScan
+end
 local panel
 local flipFrame   -- the flips list under the panel (below)
 local UpdatePanel -- below
@@ -132,13 +157,51 @@ function addon:RecordScanPages(pages)
     GoldsmithDB.scanPagesSeen, GoldsmithDB.scanPages = seen, nil
 end
 
--- The most listings a recent full scan here saw (fullScanSeen), or nil
+-- How many listings recent full scans here usually saw (fullScanSeen), or
+-- nil: the middle count (the higher middle when there's an even number).
+-- Was the most any of them saw, so one big count made every normal scan
+-- "short": 290,618 once, then 206,025-211,967 for days, and each full scan
+-- waited, gave up and paged (77 s lost before a 30 s page scan; user,
+-- 2026-11-25: "the full scan has been not working lately. it kind of
+-- wastes time"). The middle ignores one count far off either way: a big
+-- one, or a cut-short one.
 function addon:ExpectedFullListings()
-    local most
+    local counts = {}
     for _, s in ipairs(GoldsmithDB.fullScanSeen or {}) do
-        if s.group == addon:RealmGroup() and (s.auctions or 0) > (most or 0) then most = s.auctions end
+        if s.group == ScanGroup() and (s.auctions or 0) > 0 then table.insert(counts, s.auctions) end
     end
-    return most
+    if #counts == 0 then return nil end
+    table.sort(counts)
+    return counts[math.floor(#counts / 2) + 1]
+end
+
+-- Keeps a full scan's count: FULL_SEEN_KEEP per AH. They were kept 5 in
+-- all, so a Booty Bay scan pushed out one of your faction AH's (38,388
+-- among four ~275,000, 2026-11-27) and a few there in a row would leave
+-- none. FULL_SEEN_GROUPS AHs at most, the least recently scanned dropped.
+local FULL_SEEN_GROUPS = 4
+local function RecordFullSeen(auctions)
+    local seen, group = GoldsmithDB.fullScanSeen or {}, ScanGroup()
+    table.insert(seen, { group = group, auctions = auctions })
+    local mine = 0
+    for i = #seen, 1, -1 do
+        if seen[i].group == group then
+            mine = mine + 1
+            if mine > FULL_SEEN_KEEP then table.remove(seen, i) end
+        end
+    end
+    -- Too many AHs: drop every count of the one scanned longest ago
+    local order, groups = {}, {}
+    for i = #seen, 1, -1 do
+        local g = seen[i].group or ""
+        if not groups[g] then groups[g] = true; table.insert(order, g) end
+    end
+    for k = FULL_SEEN_GROUPS + 1, #order do
+        for i = #seen, 1, -1 do
+            if (seen[i].group or "") == order[k] then table.remove(seen, i) end
+        end
+    end
+    GoldsmithDB.fullScanSeen = seen
 end
 
 -- The most items a scan here priced in the last ITEMS_SEEN_DAYS
@@ -148,7 +211,7 @@ end
 function addon:UsualScanItems()
     local most, since = nil, time() - ITEMS_SEEN_DAYS * 86400
     for _, s in ipairs(GoldsmithDB.scanItemsSeen or {}) do
-        if s.group == addon:RealmGroup() and (s.time or since) >= since and (s.items or 0) > (most or 0) then
+        if s.group == ScanGroup() and (s.time or since) >= since and (s.items or 0) > (most or 0) then
             most = s.items
         end
     end
@@ -161,7 +224,7 @@ local function RecordScanItems(method, items)
         seen[i].time = seen[i].time or now
         if seen[i].time < since then table.remove(seen, i) end
     end
-    table.insert(seen, { group = addon:RealmGroup(), method = method, items = items, time = now })
+    table.insert(seen, { group = ScanGroup(), method = method, items = items, time = now })
     while #seen > ITEMS_SEEN_MAX do table.remove(seen, 1) end
     GoldsmithDB.scanItemsSeen = seen
 end
@@ -176,7 +239,8 @@ local function Finish(prices, auctions, method)
     -- the whole scan; user, 2026-10-30), the listings went with the AH, or
     -- the AH sent only part (above). With none recorded yet, the last scan
     -- is the bar, at a quarter as before.
-    local last = GoldsmithDB.ownScan
+    local neutral = run and run.neutral
+    local last = LastScan(neutral)
     local usual = addon:UsualScanItems()
     local short
     if usual then
@@ -195,7 +259,7 @@ local function Finish(prices, auctions, method)
         GoldsmithDB.scanFail = { time = time(), method = method, auctions = auctions, items = items,
             usual = short and usual or nil, short = short or nil,
             borrowed = run and run.borrowed or nil, pages = run and run.pages or nil,
-            stalled = run and run.stalled or nil,
+            stalled = run and run.stalled or nil, neutral = neutral or nil,
             waited = run and run.started and time() - run.started or nil }
         if method == "full" and run and not run.borrowed and ahOpen then
             StartPages()
@@ -214,17 +278,28 @@ local function Finish(prices, auctions, method)
         UpdatePanel()
         return
     end
-    if method == "full" then
-        local seen = GoldsmithDB.fullScanSeen or {}
-        table.insert(seen, { group = addon:RealmGroup(), auctions = auctions })
-        while #seen > FULL_SEEN_KEEP do table.remove(seen, 1) end
-        GoldsmithDB.fullScanSeen = seen
-    end
-    GoldsmithDB.ownScan = {
+    if method == "full" then RecordFullSeen(auctions) end
+    local scan = {
         time = time(), method = method, auctions = auctions, items = items, group = addon:RealmGroup(),
         realm = addon:RealmName(),
         seconds = time() - run.started, borrowed = run.borrowed or nil, prices = prices,
     }
+    -- The neutral AH: kept apart, and nothing else changes (no price
+    -- history, Sell now or refresh: none of it reads this scan). Buy to
+    -- vendor still runs: a listing under vendor price pays at any AH.
+    if neutral then
+        scan.neutral = true
+        GoldsmithDB.neutralScan = scan
+        run, timing = nil, nil
+        addon:Notify("info", "Goldsmith scan: %s items priced at the neutral AH, kept apart from your prices.",
+            BreakUpLargeNumbers(items))
+        if addon.isForever then
+            C_Timer.After(0.5, function() if addon.FindVendorFlips then addon:FindVendorFlips(method) end end)
+        end
+        UpdatePanel()
+        return
+    end
+    GoldsmithDB.ownScan = scan
     -- How many pages it took, for the next page scan's percent; only from
     -- a scan that's kept (a cut-short one remembered 6 and showed 99% from
     -- page 6 of 69; user, 2026-10-31) and reached the end: an AH mount's
@@ -390,7 +465,7 @@ local function FinishPages()
     -- listings priced Bronze Mace at 28s, the page scan kept it while 11
     -- sat at 13s (usual 13s), and a mace made for "profit" sold at a loss
     -- (user, 2026-11-20). Your own saved days first; others can be retail's.
-    local lastScan = GoldsmithDB.ownScan
+    local lastScan = LastScan(run and run.neutral)
     local last = lastScan and lastScan.prices
     for itemID, p in pairs(prices) do
         local before = last and addon:PriceHoldsHere(lastScan.group, itemID) and last[itemID]
@@ -422,7 +497,7 @@ local function NextPage()
 end
 
 StartPages = function()
-    run = run or { started = time() }
+    run = run or { started = time(), neutral = neutralAH }
     run.phase, run.method, run.pages, run.lastPage = "pages", "pages", 0, GetTime()
     run.progress = nil
     local query = {
@@ -464,7 +539,8 @@ function addon:ScanAH(auto)
     if api.ReplicateItems and time() - lastFull >= FULL_COOLDOWN then
         GoldsmithDB.lastFullRequest = time()
         local okN, before = pcall(api.GetNumReplicateItems)
-        run = { phase = "waiting", method = "full", started = time(), countBefore = okN and before or 0 }
+        run = { phase = "waiting", method = "full", started = time(), countBefore = okN and before or 0,
+            neutral = neutralAH }
         local ok = pcall(api.ReplicateItems)
         if not ok then StartPages() end
     else
@@ -476,9 +552,10 @@ end
 -- Auctionator (or anything) asked for a full scan: read it too
 local function Borrow()
     if run or not ahOpen or not addon:Setting("ahScan") then return end
-    local last = addon:GetOwnScanTime()
+    local scan = LastScan(neutralAH)
+    local last = scan and scan.time
     if last and time() - last < BORROW_AFTER then return end
-    run = { phase = "waiting", method = "full", started = time(), borrowed = true }
+    run = { phase = "waiting", method = "full", started = time(), borrowed = true, neutral = neutralAH }
     UpdatePanel()
 end
 
@@ -491,15 +568,18 @@ end
 events:SetScript("OnEvent", function(_, event)
     if event == "AUCTION_HOUSE_SHOW" then
         ahOpen = true
+        neutralAH = addon.isForever and UnitExists("npc") and UnitFactionGroup("npc") == nil or false
         UpdatePanel()
         if addon:Setting("ahScan") and addon:Setting("autoScan") then
             C_Timer.After(AUTO_DELAY, function()
-                local last = addon:GetOwnScanTime()
+                local scan = LastScan(neutralAH)
+                local last = scan and scan.time
                 if ahOpen and not run and (not last or time() - last >= AUTO_AFTER) then addon:ScanAH(true) end
             end)
         end
     elseif event == "AUCTION_HOUSE_CLOSED" then
         ahOpen = false
+        neutralAH = false -- a scan still reading keeps its own (run.neutral)
         -- Reading carries on (the listings are already here); waiting and
         -- paging need the AH open
         if run and (run.phase == "waiting" or run.phase == "pages") then
@@ -570,12 +650,10 @@ C_Timer.NewTicker(1, function()
             -- 2026-11-20). The count is kept, so an AH that really shrank
             -- lowers what's expected once FULL_SEEN_KEEP scans say so.
             if short and (time() - run.arriving > ARRIVE_MAX or run.steady >= SHORT_STUCK) and ahOpen then
-                local seen = GoldsmithDB.fullScanSeen or {}
-                table.insert(seen, { group = addon:RealmGroup(), auctions = num })
-                while #seen > FULL_SEEN_KEEP do table.remove(seen, 1) end
-                GoldsmithDB.fullScanSeen = seen
+                RecordFullSeen(num)
                 GoldsmithDB.scanFail = { time = time(), method = "full", auctions = num, items = 0,
-                    waited = time() - run.started, short = true, usualAuctions = expected }
+                    waited = time() - run.started, short = true, usualAuctions = expected,
+                    neutral = run.neutral or nil }
                 run.shortFull = { num, expected }
                 addon:Notify("info", "Goldsmith scan: the full scan came in short (%s of ~%s), so it's going page by page.",
                     BreakUpLargeNumbers(num), BreakUpLargeNumbers(expected))
@@ -799,15 +877,18 @@ UpdatePanel = function()
     end
     CreatePanel()
     if not panel then return end
-    local scan = GoldsmithDB.ownScan
+    local scan = LastScan(neutralAH)
     if run and run.borrowed then
         panel.status:SetText("Reading Auctionator's scan too")
     else
         local text = scan and scan.time and string.format("Last scan %s, %s items", When(scan.time),
             BreakUpLargeNumbers(scan.items or 0)) or "No scan yet"
+        -- The neutral AH's own scan, so it isn't read as your prices'
+        if neutralAH then text = "Neutral AH: " .. text:sub(1, 1):lower() .. text:sub(2) end
         -- A second line: what the scan running now is waiting for, or a
         -- later scan that wasn't used, so old prices don't pass for new
         local fail = GoldsmithDB.scanFail
+        if fail and (fail.neutral or false) ~= neutralAH then fail = nil end
         local note = ScanNote()
         if note then
             text = text .. "\n|cFFFFD100" .. note .. "|r"

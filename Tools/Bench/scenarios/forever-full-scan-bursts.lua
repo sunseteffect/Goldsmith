@@ -97,5 +97,41 @@ bench.Check("the short part not saved", GoldsmithDB.ownScan == nil)
 local seen = GoldsmithDB.fullScanSeen
 bench.Equal("short count kept", seen[#seen].auctions, 2)
 bench.Equal("still expects the most", addon:ExpectedFullListings(), 100)
+-- One big count doesn't make every normal scan short: 290,618 once, then
+-- about 210,000 for days, and every full scan gave up and paged (user,
+-- 2026-11-25)
+local group = addon:RealmGroup()
+GoldsmithDB.fullScanSeen = { { group = group, auctions = 290618 }, { group = group, auctions = 206025 },
+    { group = group, auctions = 207030 }, { group = group, auctions = 211967 } }
+bench.Equal("one big count isn't the usual", addon:ExpectedFullListings(), 211967)
+bench.Check("a normal scan isn't short", 206025 >= addon:ExpectedFullListings() * 0.8)
 bench.CloseAH()
+
+-- Counts are kept 5 per AH: Booty Bay's pushed out your faction AH's when
+-- 5 were kept in all (38,388 among four ~275,000; 2026-11-27)
+local NEUTRAL = group .. "|neutral"
+local function Count(g)
+    local n = 0
+    for _, s in ipairs(GoldsmithDB.fullScanSeen) do if s.group == g then n = n + 1 end end
+    return n
+end
+listings = {}
+for i = 1, 10 do listings[i] = { STEEL, 1, 900 } end
+GoldsmithDB.fullScanSeen = {}
+for i = 1, 5 do table.insert(GoldsmithDB.fullScanSeen, { group = group, auctions = 10 }) end
+for i = 1, 5 do table.insert(GoldsmithDB.fullScanSeen, { group = NEUTRAL, auctions = 4 }) end
+asked = false
+scan = Scan()
+bench.Equal("scan read", scan and scan.auctions, 10)
+bench.Equal("your AH keeps 5", Count(group), 5)
+bench.Equal("neutral AH's 5 stay", Count(NEUTRAL), 5)
+
+-- At most 4 AHs: the one scanned longest ago goes
+GoldsmithDB.fullScanSeen = { { group = "Old", auctions = 7 }, { group = "B", auctions = 7 },
+    { group = "C", auctions = 7 }, { group = NEUTRAL, auctions = 4 }, { group = group, auctions = 10 } }
+asked = false
+scan = Scan()
+bench.Equal("oldest AH dropped", Count("Old"), 0)
+bench.Equal("others stay", Count("B") + Count("C") + Count(NEUTRAL), 3)
+bench.Equal("yours now 2", Count(group), 2)
 bench.Done()

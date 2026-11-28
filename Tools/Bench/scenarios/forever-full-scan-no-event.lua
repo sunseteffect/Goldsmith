@@ -29,6 +29,7 @@ C_AuctionHouse.GetReplicateItemInfo = function(i)
 end
 GoldsmithDB.lastFullRequest = 0
 GoldsmithDB.ownScan = nil -- two items would look like a scan cut short
+GoldsmithDB.scanItemsSeen, GoldsmithDB.fullScanSeen = nil, nil -- the same for the usual counts
 bench.OpenAH()
 bench.Advance(1)
 addon:ScanAH()

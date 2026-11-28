@@ -75,6 +75,42 @@ function addon:RealmGroup()
     return realmGroup
 end
 
+-- Forever: Horde and Alliance each have their own AH (Booty Bay's is
+-- neutralScan, the same for both). Goldsmith kept one set of AH prices
+-- for the account, so an Alliance character's scan would have replaced
+-- your Horde prices (user, 2026-11-27). Each faction's AH data is kept
+-- apart and the logged-in character's is put in place at login, before
+-- anything reads it. GoldsmithDB.pricesFaction says whose is in place;
+-- GoldsmithDB.factionPrices[faction] holds the other's. Data from before
+-- this belongs to the first character that logs in (one faction for
+-- nearly everyone).
+local FACTION_KEYS = {
+    "ownScan", "orderBooks", "searchPrices", "priceHistory", "priceSeen", "marketHistory", "dataHistoryDay",
+    "scanFail", "fullScanSeen", "scanItemsSeen", "lastFullScan", "lastPriceUpdate",
+}
+function addon:SwapFactionPrices()
+    if not addon.isForever or not GoldsmithDB then return true end
+    local faction = UnitFactionGroup and UnitFactionGroup("player")
+    if faction ~= "Horde" and faction ~= "Alliance" then return false end -- not known yet
+    local db = GoldsmithDB
+    local was = db.pricesFaction
+    if was == faction then return true end
+    if was then
+        db.factionPrices = db.factionPrices or {}
+        local out = {}
+        for _, key in ipairs(FACTION_KEYS) do
+            out[key] = db[key]
+            db[key] = nil
+        end
+        db.factionPrices[was] = out
+        for key, value in pairs(db.factionPrices[faction] or {}) do db[key] = value end
+        db.factionPrices[faction] = nil
+        if not next(db.factionPrices) then db.factionPrices = nil end
+    end
+    db.pricesFaction = faction
+    return true
+end
+
 -- Sold on the region-wide AH: stackable items are commodities. Not known
 -- yet (item not loaded) counts as region-wide: nearly everything Goldsmith
 -- prices is a material.
@@ -166,6 +202,8 @@ local THIN_MIN_UNITS = 20
 local THIN_SHARE = 0.002
 
 local function RecordOrderBook(itemID)
+    -- Not at the neutral AH (Forever): another market than yours (Scan.lua)
+    if addon.AtNeutralAH and addon:AtNeutralAH() then return end
     local count = C_AuctionHouse.GetNumCommoditySearchResults(itemID)
     if not count or count == 0 then return end
     local levels, total = {}, 0
@@ -241,6 +279,7 @@ local SEARCH_MAX_DROP = 0.10
 -- The cheapest row of each item in the search counts, with all their
 -- quantities.
 local function RecordSearchResults(results)
+    if addon.AtNeutralAH and addon:AtNeutralAH() then return false end -- as RecordOrderBook
     GoldsmithDB.searchPrices = GoldsmithDB.searchPrices or {}
     local now, recorded = time(), false
     local batch = {}
