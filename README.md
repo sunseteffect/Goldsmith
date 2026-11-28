@@ -33,6 +33,7 @@ Made for Forever:
 - **Failed posts:** Forever drops an item auction with copper in its price. Goldsmith tells you, so use whole silver.
 - **Worth a try:** crafts that make a profit but haven't shown they sell yet, on the Overview. Make one or two and list them; one that sells moves to the best crafts.
 - **Price history for every item:** each scan saves a day's price for everything it sees, so any item's page has a chart and usual price.
+- **Each AH's prices kept apart:** a scan at Booty Bay, Gadgetzan or Everlook doesn't change your prices, and Horde and Alliance characters each keep their own AH's.
 - **Sales count when they sell:** "A buyer has been found" counts right away, so how many to make doesn't wait for you to take the gold from the mail.
 - **Waylaid Crates:** the tooltip says what filling one costs at today's prices, each material it takes, cheapest first.
 - **Craftsman's Writs:** the tooltip says what completing one costs at the AH price of the item it asks for, the rep it gives, the cost per point of rep, and where it's handed in with the zone's levels.
