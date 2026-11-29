@@ -1281,12 +1281,31 @@ function addon:QueueNextRow(q)
     return here or station or openStation or open or stuck or waiting
 end
 
--- Crafting in progress (a batch still casting)
+-- Crafting in progress (a batch still casting). The game's "repeating"
+-- flag covers the gap between a batch's casts, so it counts only within
+-- REPEAT_GAP seconds of a cast: on Forever the button stayed "Crafting..."
+-- after a batch stopped, with the game's Create ready, until /reload
+-- (user, 2026-11-29). lastCast: set by the cast events below.
+local REPEAT_GAP = 2
+local lastCast = -math.huge
 local function Busy()
-    if C_TradeSkillUI.IsRecipeRepeating and C_TradeSkillUI.IsRecipeRepeating() then return true end
-    return UnitCastingInfo("player") ~= nil
+    if UnitCastingInfo("player") ~= nil then return true end
+    return C_TradeSkillUI.IsRecipeRepeating ~= nil and C_TradeSkillUI.IsRecipeRepeating() == true
+        and GetTime() - lastCast < REPEAT_GAP
 end
 addon.QueueBusy = Busy
+
+-- While the button says Crafting..., look again each second: nothing else
+-- redraws the panel once a batch ends without a cast event after it
+local busyWatch = false
+local function WatchBusy()
+    if busyWatch then return end
+    busyWatch = true
+    C_Timer.After(1, function()
+        busyWatch = false
+        if Busy() then WatchBusy() else UpdateSoon() end
+    end)
+end
 
 -- One step of the queue: from a click or the key binding (the game only
 -- crafts from one)
@@ -1599,6 +1618,7 @@ local function UpdatePanel()
     SetPanelPrep(row)
 
     local busy = Busy()
+    if busy then WatchBusy() end
     local state = row and row.state
     local enabled = not busy and state ~= nil and state.enabled == true
     panel.button:SetLabel(addon:QueueButtonLabel(row, q))
@@ -1647,6 +1667,7 @@ for _, event in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SP
 end
 events:SetScript("OnEvent", function(_, event)
     if event == "TRADE_SKILL_CLOSE" then syncedKey = nil end
+    if event:find("^UNIT_SPELLCAST") then lastCast = GetTime() end
     -- A cast starting only greys the button: nothing it plans has changed
     -- yet, and rebuilding the queue on every start and stop of a batch was
     -- twice the work (code review, 2026-10-14). The stop rebuilds it.
