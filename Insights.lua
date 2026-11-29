@@ -2003,6 +2003,54 @@ local BOARD_SIZE = 8
 local MIN_SALES_FOR_ROI = 2    -- sales before an item's ROI is ranked
 local PRICE_DAYS = 30
 
+-- Scanned items whose names the game hasn't loaded: a scan has IDs, not
+-- names, so search skipped them. The Green Tower, 6 on the AH, wasn't
+-- found until it was searched for in the AH (user, 2026-11-29). Asked for
+-- NAME_BATCH at a time; the index is rebuilt NAME_SETTLE seconds after
+-- names start arriving. Each item is asked for once a session, so one
+-- that never gets a name can't keep the index rebuilding.
+local NAME_BATCH, NAME_PAUSE, NAME_SETTLE = 100, 0.2, 2
+local namesAsked, namesWaiting, nameQueue = {}, {}, {}
+local askingNames, nameRebuild, nameEvents = false, false, nil
+local itemIndexCache -- below
+
+local function NameArrived(itemID)
+    if not namesWaiting[itemID] then return end
+    namesWaiting[itemID] = nil
+    if nameRebuild then return end
+    nameRebuild = true
+    C_Timer.After(NAME_SETTLE, function()
+        nameRebuild = false
+        itemIndexCache:Clear()
+    end)
+end
+
+local function AskNames()
+    if askingNames then return end
+    askingNames = true
+    local function Next()
+        for _ = 1, NAME_BATCH do
+            local itemID = table.remove(nameQueue)
+            if not itemID then askingNames = false return end
+            C_Item.RequestLoadItemDataByID(itemID)
+        end
+        C_Timer.After(NAME_PAUSE, Next)
+    end
+    Next()
+end
+
+local function WantName(itemID)
+    if namesAsked[itemID] or not C_Item.RequestLoadItemDataByID then return end
+    namesAsked[itemID], namesWaiting[itemID] = true, true
+    table.insert(nameQueue, itemID)
+    if not nameEvents then
+        nameEvents = CreateFrame("Frame")
+        nameEvents:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+        nameEvents:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+        nameEvents:SetScript("OnEvent", function(_, _, itemID) NameArrived(itemID) end)
+    end
+end
+
 -- Every item Goldsmith knows: recipe outputs (each tier, from any
 -- character's tier data), materials (each quality), anything you've
 -- bought, recipes not learned yet, and (Forever) what your last scan saw. Returns byID[itemID] = { itemID, name, recipe, tier, tierCount,
@@ -2093,7 +2141,8 @@ local function BuildItemIndex()
     end
     -- Forever: anything your last scan saw, so any item on the AH has a
     -- page (its price history: Stock.lua's every-item history). Names the
-    -- game hasn't loaded yet are skipped; they come in as it loads them.
+    -- game hasn't loaded yet are asked for (WantName) and come in with a
+    -- rebuild.
     local scan = addon.isForever and GoldsmithDB.ownScan
     local nameOf = C_Item.GetItemNameByID
     if scan and scan.prices and nameOf then
@@ -2101,9 +2150,10 @@ local function BuildItemIndex()
             if n % 256 == 0 then addon:Yield() end
             if type(itemID) == "number" and not byID[itemID] then
                 local name = nameOf(itemID)
-                if name and name ~= "" then Add(itemID, name, {}) end
+                if name and name ~= "" then Add(itemID, name, {}) else WantName(itemID) end
             end
         end
+        if #nameQueue > 0 then AskNames() end
     end
     -- What you've bought, sold or posted: Mentor's Helpful Handiwork, sold
     -- 19 times, wasn't found (user, 2026-10-27). Sales and deposits often
@@ -2129,7 +2179,7 @@ end
 
 -- Kept until data changes (it was rebuilt every frame, and every item
 -- page and list asks for it); lists look items up row by row
-local itemIndexCache = addon:NewCache()
+itemIndexCache = addon:NewCache()
 local function ItemIndex()
     local store = itemIndexCache:Get()
     if not store.byID then store.byID, store.byName = BuildItemIndex() end
