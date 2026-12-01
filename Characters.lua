@@ -832,10 +832,57 @@ local function SnapshotAuctions()
     if addon.Refresh then addon.Refresh() end
 end
 
+-- TSM tracks every request for this list and errors when one comes while
+-- it isn't expecting it ("Unexpected state: DONE", 10 times in a minute
+-- naming Goldsmith, 2026-11-30; pcall can't catch it, the error is in
+-- TSM's hook). With TSM loaded, Goldsmith never asks: TSM asks when the
+-- AH opens, after its posting scans, sales and cancels, and the answer
+-- (OWNED_AUCTIONS_UPDATED) reaches Goldsmith too. Posts are counted here
+-- in between (PostConfirmed).
+local function TSMLoaded()
+    local loaded = C_AddOns and C_AddOns.IsAddOnLoaded or IsAddOnLoaded
+    return loaded and loaded("TradeSkillMaster") and true or false
+end
+
 local function QueryAuctions()
+    if TSMLoaded() then return end
     if C_AuctionHouse and C_AuctionHouse.QueryOwnedAuctions then
         pcall(C_AuctionHouse.QueryOwnedAuctions, {})
     end
+end
+
+-- Posts the game hasn't confirmed yet, oldest first (TSM loaded only).
+-- An item posted as several auctions counts in full on its first
+-- confirmation; the next real list sets every count right.
+local POST_WAIT = 30
+local waitingPosts = {}
+local function OnPost(itemLocation, _, quantity)
+    if not (TSMLoaded() and itemLocation and C_Item.DoesItemExist(itemLocation)) then return end
+    local itemID = C_Item.GetItemID(itemLocation)
+    if not itemID then return end
+    local tier = addon:IsGear(itemID) and GearTier(C_Item.GetItemLink(itemLocation))
+    table.insert(waitingPosts, { itemID = itemID, quantity = quantity or 1, tier = tier, time = GetTime() })
+end
+
+local function PostConfirmed(auctionID)
+    local post
+    while waitingPosts[1] and not post do
+        post = table.remove(waitingPosts, 1)
+        if GetTime() - post.time > POST_WAIT then post = nil end
+    end
+    if not post then return end
+    local c = addon.char
+    c.auctions = c.auctions or {}
+    c.auctions[post.itemID] = (c.auctions[post.itemID] or 0) + post.quantity
+    if post.tier then
+        c.auctionTiers = c.auctionTiers or {}
+        AddTier(c.auctionTiers, post.itemID, post.tier, post.quantity)
+    end
+    if type(auctionID) == "number" and auctionID > 0 then
+        c.auctionSizes, c.auctionItems = c.auctionSizes or {}, c.auctionItems or {}
+        c.auctionSizes[auctionID], c.auctionItems[auctionID] = post.quantity, post.itemID
+    end
+    if addon.Refresh then addon.Refresh() end
 end
 
 -- A sale collected from the mail (Core.lua). itemID is the quality, when
@@ -1318,6 +1365,10 @@ function addon:InitializeCharacters()
     frame:RegisterEvent("BAG_UPDATE_DELAYED")
     frame:RegisterEvent("OWNED_AUCTIONS_UPDATED")
     frame:RegisterEvent("AUCTION_HOUSE_AUCTION_CREATED")
+    if C_AuctionHouse and C_AuctionHouse.PostCommodity then
+        hooksecurefunc(C_AuctionHouse, "PostCommodity", OnPost)
+        hooksecurefunc(C_AuctionHouse, "PostItem", OnPost)
+    end
     for event in pairs(GOLDMAKING_OPEN) do frame:RegisterEvent(event) end
     for event in pairs(GOLDMAKING_CLOSE) do frame:RegisterEvent(event) end
     C_Timer.NewTicker(GOLDMAKING_TICK, FlushGoldTime)
@@ -1333,13 +1384,13 @@ function addon:InitializeCharacters()
         end
         return prints
     end
-    frame:SetScript("OnEvent", function(_, event)
+    frame:SetScript("OnEvent", function(_, event, arg1)
         if event == "OWNED_AUCTIONS_UPDATED" then
             SnapshotAuctions()
             return
         elseif event == "AUCTION_HOUSE_AUCTION_CREATED" then
             -- The new auction shows in your list a moment later
-            C_Timer.After(1, QueryAuctions)
+            if TSMLoaded() then PostConfirmed(arg1) else C_Timer.After(1, QueryAuctions) end
             return
         elseif event == "AUCTION_HOUSE_SHOW" then
             QueryAuctions()
