@@ -260,6 +260,12 @@ function B.Login(who, opts)
     -- Goldsmith's own look: the World of Warcraft one builds on the game's
     -- frame templates, which the bench doesn't have
     if db and db.settings then db.settings.theme = nil end
+    -- opts.theme: that look anyway, for checks on single widgets
+    -- (theme-widgets-match)
+    if db and opts.theme then
+        db.settings = db.settings or {}
+        db.settings.theme = opts.theme
+    end
     GoldsmithDB = db
     LoadAddon()
     B.addon = _G.Goldsmith

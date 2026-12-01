@@ -655,6 +655,17 @@ function UI.Button(parent, text, width, height, onClick)
         button:HookScript("OnEnable", function(self) self.label:SetTextColor(addon:Color("gold")) end)
         button:HookScript("OnEnter", function(self) if self:IsEnabled() then self.label:SetTextColor(1, 1, 1) end end)
         button:HookScript("OnLeave", function(self) if self:IsEnabled() then self.label:SetTextColor(addon:Color("gold")) end end)
+        -- The game's art already greys a button that's off, and the
+        -- Goldsmith look's fade on top of it made it near black (the queue
+        -- panel's Craft; user, 2026-11-30). An off button here stays at
+        -- full strength; the fade comes back once it's on.
+        local SetAlpha = button.SetAlpha
+        function button:SetAlpha(alpha)
+            self.fade = alpha
+            SetAlpha(self, self:IsEnabled() and alpha or 1)
+        end
+        button:HookScript("OnDisable", function(self) SetAlpha(self, 1) end)
+        button:HookScript("OnEnable", function(self) SetAlpha(self, self.fade or 1) end)
     else
         button:HookScript("OnEnter", function(self) self:SetBackdropBorderColor(addon:Color("gold")) end)
         button:HookScript("OnLeave", function(self) self:SetBackdropBorderColor(addon:Color("borderStrong")) end)
@@ -729,6 +740,20 @@ end
 -- name), hoverColor (theme color, default gold).
 function UI.IconButton(parent, size, symbol, tooltipText, onClick, opts)
     opts = opts or {}
+    -- World of Warcraft theme: a close is the game's red X, as on the main
+    -- window (user, 2026-11-30: "check all widgets make sure they have
+    -- matching themes")
+    if symbol == "X" and addon.theme.game then
+        local ok, close = pcall(CreateFrame, "Button", nil, parent, "UIPanelCloseButtonNoScripts")
+        if ok and close then
+            close:SetSize(size + 4, size + 4)
+            close:SetScript("OnClick", onClick)
+            UI.SetTooltip(close, function(tooltip)
+                if tooltipText then tooltip:AddLine(tooltipText, 1, 1, 1) end
+            end, "ANCHOR_BOTTOM")
+            return close
+        end
+    end
     local button = CreateFrame("Button", nil, parent)
     button:SetSize(size, size)
     button.hover = button:CreateTexture(nil, "BACKGROUND")
@@ -1362,14 +1387,32 @@ end
 
 -- A box for typing a whole number. onChange(number or nil) runs as it's
 -- typed; Enter and Escape stop typing.
-function UI.NumberBox(parent, width, onChange)
-    local box = CreateFrame("EditBox", nil, parent, "BackdropTemplate")
-    box:SetSize(width, 24)
-    UI.Style(box, "panelRaised", "borderStrong")
+-- A box to type in: the game's input box in the World of Warcraft theme,
+-- as its search boxes are (user, 2026-11-30: "check all widgets make sure
+-- they have matching themes"), else a Goldsmith box. Border colour calls
+-- (focus) do nothing on the game's.
+function UI.EditBox(parent, width, height)
+    local game = addon.theme.game
+    local box = CreateFrame("EditBox", nil, parent, game and "InputBoxTemplate" or "BackdropTemplate")
+    if game then
+        -- The template's left edge art sits a few pixels outside the box
+        box:SetSize(width - 6, 20)
+        box.gameArt = true
+        box.SetBackdrop, box.SetBackdropColor, box.SetBackdropBorderColor = NoBackdrop, NoBackdrop, NoBackdrop
+        box:SetTextInsets(0, 4, 0, 0)
+    else
+        box:SetSize(width, height or 24)
+        UI.Style(box, "panelRaised", "borderStrong")
+        box:SetTextInsets(8, 8, 0, 0)
+    end
     box:SetFontObject(addon:Font("body"))
-    box:SetTextInsets(8, 8, 0, 0)
-    box:SetJustifyH("RIGHT")
     box:SetAutoFocus(false)
+    return box
+end
+
+function UI.NumberBox(parent, width, onChange)
+    local box = UI.EditBox(parent, width, 24)
+    box:SetJustifyH("RIGHT")
     box:SetNumeric(true)
     box:SetMaxLetters(6)
     box:SetScript("OnTextChanged", function(self, userInput)

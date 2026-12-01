@@ -2112,12 +2112,7 @@ end
 -- A box showing text to copy: clicking selects all of it, and typing
 -- can't change it
 local function CopyBox(parent, width, text)
-    local box = CreateFrame("EditBox", nil, parent, "BackdropTemplate")
-    box:SetSize(width, 26)
-    UI.Style(box, "panelRaised", "borderStrong")
-    box:SetFontObject(addon:Font("body"))
-    box:SetTextInsets(8, 8, 0, 0)
-    box:SetAutoFocus(false)
+    local box = UI.EditBox(parent, width, 26)
     box:SetText(text)
     box:SetCursorPosition(0)
     box:SetScript("OnTextChanged", function(self, userInput)

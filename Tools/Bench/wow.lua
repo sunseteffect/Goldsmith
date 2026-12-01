@@ -239,9 +239,18 @@ function methods:Click(button)
     if self._scripts.OnClick then Protected("OnClick", self._scripts.OnClick, self, button or "LeftButton", false) end
     if self._scripts.PostClick then Protected("PostClick", self._scripts.PostClick, self, button or "LeftButton") end
 end
-function methods:Enable() self._enabled = true end
-function methods:Disable() self._enabled = false end
-function methods:SetEnabled(v) self._enabled = v and true or false end
+-- The game runs OnEnable / OnDisable when the state changes
+local function SetEnabledState(self, v)
+    local was = self._enabled ~= false
+    self._enabled = v and true or false
+    if was ~= self._enabled then
+        local name = self._enabled and "OnEnable" or "OnDisable"
+        if self._scripts[name] then Protected(name, self._scripts[name], self) end
+    end
+end
+function methods:Enable() SetEnabledState(self, true) end
+function methods:Disable() SetEnabledState(self, false) end
+function methods:SetEnabled(v) SetEnabledState(self, v) end
 function methods:IsEnabled() return self._enabled ~= false end
 function methods:SetChecked(v) self._checked = v and true or false end
 function methods:GetChecked() return self._checked end
@@ -423,6 +432,10 @@ RaidWarningFrame = {}
 RaidNotice_AddMessage = function(_, msg) Record("RaidNotice", msg) end
 StopSound = function() end
 SOUNDKIT = setmetatable({}, { __index = function(_, k) return k end })
+-- The game's tab helpers (the World of Warcraft look's window tabs)
+PanelTemplates_TabResize = function() end
+PanelTemplates_SetNumTabs = function() end
+PanelTemplates_SetTab = function() end
 InCombatLockdown = function() return world.combat end
 IsShiftKeyDown = function() return world.modifiers.shift end
 IsControlKeyDown = function() return world.modifiers.ctrl end
