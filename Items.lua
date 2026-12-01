@@ -1338,7 +1338,8 @@ local function CreatePage(parent)
             end
         else
             t[5]:Set("Break-even", "-", "dim",
-                d.free and "yours were gathered or looted" or "no cost known yet")
+                d.freeMade and "made from what you gathered" or d.free and "yours were gathered or looted"
+                    or "no cost known yet")
             t[5].tooltip = nil
         end
 

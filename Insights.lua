@@ -2514,6 +2514,7 @@ function addon:GetItemDetails(name, itemID)
         end)
         if itemID then
             d.yours, d.yoursCount = addon:GetCraftedCost(itemID)
+            d.yoursSpent = addon:GetCraftedCost(itemID, nil, true)
             d.yoursHeld = addon:GetHeld(itemID)
         end
     end
@@ -2546,7 +2547,17 @@ function addon:GetItemDetails(name, itemID)
     -- Only while you hold some: with all of them sold, your last crafts' cost
     -- (Harandar Celebration, 105.83g on Oct 19) judged today's at 67g
     -- (user, 2026-10-27). The next ones cost the estimate.
-    local yours = (not d.material) and (d.have or 0) > 0 and d.yours or nil
+    local yours = (not d.material) and (d.have or 0) > 0 and (d.yoursSpent or d.yours) or nil
+    -- Break-even is the gold yours took, as on the AH's sell screen
+    -- (PostCost): what you mined into your crafts is free. 10 Mithril Bars
+    -- smelted from mined ore "posted at a loss" at the ore's price (user,
+    -- 2026-11-30). Made from what you gathered alone: no break-even.
+    if paid and d.paidSource and d.paidSource:find("crafted") then
+        local spent = addon:GoldSpentEach(name, nil, itemID, d.sharedName)
+        if spent == 0 then paid, d.free, d.freeMade = nil, true, true
+        elseif spent then paid = spent end
+    end
+    if yours == 0 then yours, d.free, d.freeMade = nil, true, true end
     local basis = yours or paid or (not d.free and d.estimated) or nil
     d.breakEvenFrom = (yours and "yours") or (paid and "paid")
         or (basis and "estimated")

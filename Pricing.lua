@@ -3071,12 +3071,23 @@ function addon:RecordCraftLot(recipe, resultData, usedReagents, isOrder, orderTe
         end
     end
 
-    local cost, complete = 0, true
+    -- The gold it took (cash): what you gathered or mined yourself is
+    -- free, as it is when you sell it raw. For break-even only: 10 Mithril
+    -- Bars smelted from mined ore "posted at a loss" at the ore's price
+    -- (user, 2026-11-30: "i mined the ore and i crafted the bar").
+    local function CashValue(id)
+        local spent = names[id] and addon:GoldSpentEach(names[id], resultData.itemID, id, true)
+        if spent then return spent end
+        return UnitValue(id)
+    end
+
+    local cost, cash, complete = 0, 0, true
     for id, qty in pairs(used) do
         if qty > 0 then
             local unit = UnitValue(id)
             if unit then
                 cost = cost + unit * qty
+                cash = cash + math.min(CashValue(id) or unit, unit) * qty
             else
                 complete = false
             end
@@ -3084,7 +3095,7 @@ function addon:RecordCraftLot(recipe, resultData, usedReagents, isOrder, orderTe
     end
 
     local lot = {
-        time = time(), qty = made, unitCost = cost / made,
+        time = time(), qty = made, unitCost = cost / made, cash = cash / made,
         partial = not complete, name = recipe.outputName,
     }
     -- What it used up, by item (after resourcefulness), and what each was
@@ -3150,12 +3161,14 @@ end
 -- Average cost of the newest lots covering `units` items (you'd normally
 -- still have your most recent crafts). Returns cost per item, units
 -- covered, and whether any lot had unknown material costs.
-local function LotAverage(lots, units)
+-- cash: the gold they took (lot.cash; lots saved before 2026-11-30 have
+-- only their cost)
+local function LotAverage(lots, units, cash)
     local remaining, total, covered, partial = math.max(units or 1, 1), 0, 0, false
     for i = #lots, 1, -1 do
         local lot = lots[i]
         local take = math.min(lot.qty, remaining)
-        total = total + take * lot.unitCost
+        total = total + take * (cash and lot.cash or lot.unitCost)
         covered = covered + take
         partial = partial or lot.partial
         remaining = remaining - take
@@ -3202,24 +3215,24 @@ end
 -- counting only the character you're on, an alt holding none judged 24
 -- Amani Cornucopia on Mysticmead by the newest craft alone (553.82g, not
 -- 462g; 2026-10-29)
-function addon:GetCraftedCost(itemID, units)
+function addon:GetCraftedCost(itemID, units, cash)
     local lots = GoldsmithDB.craftLots[itemID]
     if not lots or #lots == 0 then return nil end
     local onHand = addon:GetHeld(itemID)
-    return LotAverage(lots, units or onHand)
+    return LotAverage(lots, units or onHand, cash)
 end
 
 -- Same, for every quality of an item with this name (sale mail and
 -- material costs only know the name). Newest crafts first, covering what
 -- you have on hand, or `units` if given.
-function addon:GetCraftedCostByName(itemName, units)
+function addon:GetCraftedCostByName(itemName, units, cash)
     local byName = addon:GetCraftLotsByName(itemName)
     if not byName then return nil end
     local onHand = 0
     for itemID in pairs(byName.itemIDs) do
         onHand = onHand + (C_Item.GetItemCount(itemID, true, false, true, true) or 0)
     end
-    return LotAverage(byName.lots, units or onHand)
+    return LotAverage(byName.lots, units or onHand, cash)
 end
 
 -- What an item has cost you: purchases, gathering (at today's AH price),
@@ -3271,15 +3284,16 @@ end
 -- is profit (user, 2026-10-11). What came out of a payout bag still counts
 -- at its AH price: the order's profit counted the bag already. Crafting
 -- with either keeps the AH price (what you could sell them for).
-function addon:GetOwnCost(itemName, excludeItemID, exactItemID, forSale)
+-- cash: your crafts at the gold they took (GoldSpentEach)
+function addon:GetOwnCost(itemName, excludeItemID, exactItemID, forSale, cash)
     local sources = {}
     local crafted, craftedQty
     if exactItemID then
         local lots = exactItemID ~= excludeItemID and GoldsmithDB.craftLots[exactItemID]
         local units = lots and #lots > 0 and CraftedUnitsHeld(itemName, exactItemID, lots) or 0
-        if units > 0 then crafted, craftedQty = addon:GetCraftedCost(exactItemID, units) end
+        if units > 0 then crafted, craftedQty = addon:GetCraftedCost(exactItemID, units, cash) end
     else
-        crafted, craftedQty = addon:GetCraftedCostByName(itemName)
+        crafted, craftedQty = addon:GetCraftedCostByName(itemName, nil, cash)
         if excludeItemID and C_Item.GetItemNameByID(excludeItemID) == itemName then crafted = nil end
     end
     local paid, paidQty, _, gatheredIDs, ownIDs, uncovered, salvagedQty = addon:GetAcquiredCost(itemName, exactItemID, crafted and craftedQty)
@@ -3321,6 +3335,24 @@ function addon:GetOwnCost(itemName, excludeItemID, exactItemID, forSale)
         table.insert(labels, s[1])
     end
     return total / qty, table.concat(labels, "+"), sources
+end
+
+-- The gold the ones you hold cost you each, for break-even: what you paid
+-- and the gold your crafts took. What you gathered, mined or got from a
+-- payout bag is free, alone or crafted into something. By name when
+-- nothing has this item ID, unless exact. Returns copper each (0 when
+-- all free), or nil with no record.
+function addon:GoldSpentEach(itemName, excludeItemID, itemID, exact)
+    local _, _, parts = addon:GetOwnCost(itemName, excludeItemID, itemID, true, true)
+    if not parts and itemID and not exact then _, _, parts = addon:GetOwnCost(itemName, excludeItemID, nil, true, true) end
+    if not parts then return nil end
+    local spent, units = 0, 0
+    for _, s in ipairs(parts) do
+        if s[1] ~= "gathered" and s[1] ~= "free" then spent = spent + s[2] * s[3] end
+        units = units + s[3]
+    end
+    if units <= 0 then return nil end
+    return spent / units
 end
 
 -- Unit cost of one reagent slot, the cheapest of its qualities, for
@@ -4042,9 +4074,14 @@ local function AddTooltipLines(tooltip, data)
     local listable = addon:CanAuction(data.id) ~= false and not ShowsBound(tooltip, data)
     if not short and listable then
         local BR, BG, BB = 1, 0.82, 0
-        if own and own > 0 and ownSource ~= "gathered" then
+        -- Your crafts at the gold they took, as the AH's sell screen has
+        -- it (PostCost): what you mined into them is free (Mithril Bars,
+        -- 2026-11-30). None at all: no break-even, as for gathered ones.
+        local spent = own and ownSource and ownSource:find("crafted") and addon:GoldSpentEach(name, nil, data.id)
+        local breakEven = spent or own
+        if own and own > 0 and ownSource ~= "gathered" and breakEven > 0 then
             tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r break-even on yours",
-                FormatGold(own / (1 - AH_CUT)) .. (ownPartial and "+" or ""), 1, 1, 1, BR, BG, BB)
+                FormatGold(breakEven / (1 - AH_CUT)) .. (ownPartial and "+" or ""), 1, 1, 1, BR, BG, BB)
         elseif not own then
             -- None of yours: from the estimated cost (a recipe you haven't
             -- crafted yet)

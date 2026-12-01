@@ -445,16 +445,9 @@ local postWarned = {}
 function addon:PostCost(itemID, name, quantity)
     local cost, _, source = addon:GetUnitCostBasis(name, quantity, itemID)
     if not cost or cost <= 0 or (source ~= "crafted" and source ~= "paid") then return nil end
-    local _, _, parts = addon:GetOwnCost(name, nil, itemID, true)
-    if not parts then _, _, parts = addon:GetOwnCost(name, nil, nil, true) end
-    if parts then
-        local spent, units = 0, 0
-        for _, s in ipairs(parts) do
-            if s[1] ~= "gathered" and s[1] ~= "free" then spent = spent + s[2] * s[3] end
-            units = units + s[3]
-        end
-        cost = units > 0 and spent / units or cost
-    end
+    -- Crafts at the gold they took: 10 Mithril Bars smelted from mined ore
+    -- "posted at a loss" at the ore's price (user, 2026-11-30)
+    cost = addon:GoldSpentEach(name, nil, itemID) or cost
     if cost <= 0 then return nil end
     return cost
 end
