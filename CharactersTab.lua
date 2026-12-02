@@ -21,7 +21,12 @@ local CARD_WIDTH = (WIDTH - (COLUMNS - 1) * GAP) / COLUMNS
 -- the hover); two rows still fit above the legend: 30 + 2 x 276 + 12 = 594
 -- of the 598 the content area has (8 lines end at 264, 12 to spare)
 local CARD_HEIGHT = 276
-local PROFESSION_LINES = 3
+-- 4: Forever has Cooking and First Aid besides two main professions; with
+-- 3 lines the 4th by name never showed (zielarz, CurseForge, 2026-12-02:
+-- "learned leatherworking ... not appearing"; Mordraxia's Tailoring too).
+-- Tighter spacing so they fit above the divider: 55 + 3 x 13 + 12 = 106.
+local PROFESSION_LINES = 4
+local PROFESSION_LINE_HEIGHT = 13
 local TODO_LINES = 8
 local LINE_HEIGHT = 16
 local STALE_DAYS = 14
@@ -308,9 +313,9 @@ local function CreateCard(parent)
     card.professions = {}
     for i = 1, PROFESSION_LINES do
         local name = UI.Text(card, "small", "text")
-        name:SetPoint("TOPLEFT", 12, -(56 + (i - 1) * LINE_HEIGHT))
+        name:SetPoint("TOPLEFT", 12, -(55 + (i - 1) * PROFESSION_LINE_HEIGHT))
         local conc = UI.Text(card, "small", "conc", "RIGHT")
-        conc:SetPoint("TOPRIGHT", -12, -(56 + (i - 1) * LINE_HEIGHT))
+        conc:SetPoint("TOPRIGHT", -12, -(55 + (i - 1) * PROFESSION_LINE_HEIGHT))
         name:SetPoint("RIGHT", conc, "LEFT", -6, 0)
         card.professions[i] = { name = name, conc = conc }
     end
