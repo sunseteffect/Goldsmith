@@ -410,7 +410,31 @@ local function FillCraftRow(row, item)
         label = label .. "  " .. UNCONFIRMED_ICON .. addon:Colorize(cooldown.readyAt
             and ("on cooldown " .. addon:CooldownWait(cooldown.readyAt)) or "on cooldown", "warning")
     end
-    cells.item:SetText(ItemText(item, TIER_ICON_LIST) .. label .. (item.ignored and addon:Colorize("  ignored", "dim") or ""))
+    label = label .. (item.ignored and addon:Colorize("  ignored", "dim") or "")
+    -- What follows the name (skill-up arrow, skill needed, cooldown,
+    -- ignored) is its own text right after it, and the name is cut short
+    -- to leave it room: in one text, long enchant names hid the arrow
+    -- (user, 2026-11-28). The list sets the cell's width each update.
+    local fullWidth = cells.item:GetWidth()
+    cells.item:SetText(ItemText(item, TIER_ICON_LIST))
+    if not row.itemTag then
+        row.itemTag = UI.Text(row, "body")
+        row.itemTag:SetWordWrap(false)
+    end
+    if label ~= "" then
+        local tag = row.itemTag
+        tag:SetText(label)
+        local Width = function(s) return (s.GetUnboundedStringWidth or s.GetStringWidth)(s) end
+        local tagWidth = math.ceil(Width(tag)) + 1
+        local nameWidth = math.min(math.ceil(Width(cells.item)) + 1, math.max(fullWidth - tagWidth, 40))
+        cells.item:SetWidth(nameWidth)
+        tag:SetWidth(tagWidth)
+        tag:ClearAllPoints()
+        tag:SetPoint("LEFT", cells.item, "RIGHT", 0, 0)
+        tag:Show()
+    else
+        row.itemTag:Hide()
+    end
     -- A stripe at the row's left edge in the quality's color (gold, silver,
     -- bronze for gear's middle tiers): with the bigger icon, two cues, so
     -- silver and gold rows of the same item tell apart at a glance (user,
@@ -463,7 +487,7 @@ local function FillCraftRow(row, item)
         cells.item:SetPoint("LEFT", row, "LEFT", x, 7)
         row.who:ClearAllPoints()
         row.who:SetPoint("TOPLEFT", cells.item, "BOTTOMLEFT", WHO_INDENT, -2)
-        row.who:SetWidth(cells.item:GetWidth() - WHO_INDENT)
+        row.who:SetWidth(fullWidth - WHO_INDENT)
         row.who:SetText(whoText)
         row.who:Show()
     else

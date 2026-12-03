@@ -726,17 +726,33 @@ function addon:InitializeGathered()
         return false
     end
     local lootFromItem = false
+    -- When the last salvage spell started or finished (GetTime). On Forever
+    -- a disenchant opens a loot window whose loot comes from the item
+    -- disenchanted, which looked like a bag you opened: 9 of 29 disenchants
+    -- counted as gathered, free (2026-11-29)
+    local salvagedAt
+    local lootFromSalvage = false
 
     frame:SetScript("OnEvent", function(_, event, ...)
         if event == "CHAT_MSG_LOOT" then
             OnLoot(...)
         elseif event == "LOOT_OPENED" then
-            lootFromItem = LootFromItem()
-            if lootFromItem then OpenedBag() end
+            if salvagedAt and GetTime() - salvagedAt < CRAFT_GRACE then
+                -- What the salvage gives, not a bag: nor does the last
+                -- bag's grace carry over onto it
+                lootFromItem, openedUntil, lootFromSalvage = false, 0, true
+                -- Salvage for as long as the window is open (you may take
+                -- your time clicking)
+                StartCast()
+            else
+                lootFromItem = LootFromItem()
+                if lootFromItem then OpenedBag() end
+            end
         elseif event == "LOOT_CLOSED" then
             -- Messages for what you took can come just after
             if lootFromItem then OpenedBag() end
-            lootFromItem = false
+            if lootFromSalvage then Busy() end
+            lootFromItem, lootFromSalvage = false, false
         elseif event == "TRADE_SKILL_ITEM_CRAFTED_RESULT" then
             Busy()
         elseif windows[event] then
@@ -744,8 +760,12 @@ function addon:InitializeGathered()
         elseif closes[event] then
             open[closes[event]] = nil
         elseif event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then
-            if IsSalvageSpell(select(3, ...)) then StartCast() end
+            if IsSalvageSpell(select(3, ...)) then
+                salvagedAt = GetTime()
+                StartCast()
+            end
         elseif castingSince or (event == "UNIT_SPELLCAST_SUCCEEDED" and IsSalvageSpell(select(3, ...))) then
+            if event == "UNIT_SPELLCAST_SUCCEEDED" and IsSalvageSpell(select(3, ...)) then salvagedAt = GetTime() end
             -- Done, stopped or interrupted: loot may still be on its way
             Busy()
         end

@@ -55,7 +55,7 @@ function addon:CreateLedger(store)
 
     return {
         -- kind is "PURCHASE" (default) or "DEPOSIT"; extra = more fields for
-        -- the entry (a deposit's postedID and sellLevel)
+        -- the entry (a deposit's postedID and sellLevel). Returns the entry.
         addCost = function(self, prof, item, qty, totalCopper, kind, itemID, extra)
             version = version + 1
             local e = {
@@ -74,6 +74,7 @@ function addon:CreateLedger(store)
             for k, v in pairs(extra or {}) do e[k] = v end
             table.insert(entries, e)
             store.nextId = store.nextId + 1
+            return e
         end,
 
         -- costBasis is what the sold items cost you (at sale time), if known;

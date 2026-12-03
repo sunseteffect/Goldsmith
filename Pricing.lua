@@ -2997,6 +2997,90 @@ end
 -- Saves one craft's lot (see Crafted lots above) and returns it, or nil
 -- if the craft made nothing; for your own crafts also what it used up
 -- ({ [itemID] = quantity }, resourcefulness returns taken off)
+-- One batch, one lot: a craft that makes one at a time (smelting,
+-- stones) filled the CRAFT_LOT_LIMIT kept with a single batch, so 180 of
+-- 210 Mithril Bars smelted from ore at 10s 33c had no craft and were
+-- costed at older bar purchases, 11s 13c (user, 2026-12-01: "the cost i
+-- thought was 10s 33c"). The next craft of a batch adds to the newest lot:
+-- same character, within CRAFT_LOG_GAP of its last craft, the same cost
+-- and gold spent, the same materials per item, and no suggestion or
+-- multicraft and resourcefulness stats to tell them apart. lot.last is
+-- its latest craft, lot.crafts how many (time stays the first).
+local function Near(a, b) return math.abs((a or 0) - (b or 0)) < 0.5 end
+local function SameBatch(prev, lot)
+    if not prev or prev.char ~= lot.char or prev.suggested or lot.suggested then return nil end
+    if (lot.time or 0) - (prev.last or prev.time or 0) > CRAFT_LOG_GAP then return nil end
+    if not (Near(prev.unitCost, lot.unitCost) and Near(prev.cash, lot.cash)) or prev.partial ~= lot.partial then return nil end
+    if (prev.mc or 0) ~= 0 or (lot.mc or 0) ~= 0 or (prev.res or 0) ~= 0 or (lot.res or 0) ~= 0 then return nil end
+    if not (prev.used and lot.used and (prev.qty or 0) > 0 and (lot.qty or 0) > 0) then return nil end
+    for id, qty in pairs(lot.used) do
+        if not prev.used[id] or math.abs(prev.used[id] / prev.qty - qty / lot.qty) > 0.001 then return nil end
+    end
+    for id in pairs(prev.used) do
+        if not lot.used[id] then return nil end
+    end
+    return prev
+end
+
+-- Crafts that fell out of craftLots before batches shared a lot, put back
+-- from the craft log (once): what each batch made and cost, less what its
+-- lots still hold, as one lot (no materials list: the log doesn't keep
+-- them). 131 batches from 2026-11-24 on had lost some or all of theirs:
+-- Iron, Steel and Mithril Bars, grinding stones, Moonsteel Broadswords.
+-- Then the newest CRAFT_LOT_LIMIT lots of each item are kept.
+function addon:RepairCraftLotBatches()
+    if GoldsmithDB.craftLotsBatched then return end
+    GoldsmithDB.craftLotsBatched = true
+    local log = GoldsmithDB.craftBatches
+    local touched, added = {}, 0
+    for _, e in ipairs(log and log.entries or {}) do
+        if e.itemID and (e.qty or 0) > 0 and e.cost then
+            local lots = GoldsmithDB.craftLots[e.itemID] or {}
+            local covered, coveredCost, coveredCrafts = 0, 0, 0
+            for _, lot in ipairs(lots) do
+                if (lot.char == e.char or not lot.char) and (lot.time or 0) >= e.time and (lot.time or 0) <= e.last then
+                    covered = covered + (lot.qty or 0)
+                    coveredCost = coveredCost + (lot.qty or 0) * (lot.unitCost or 0)
+                    coveredCrafts = coveredCrafts + (lot.crafts or 1)
+                end
+            end
+            local missing = e.qty - covered
+            if missing >= 1 then
+                GoldsmithDB.craftLots[e.itemID] = lots
+                table.insert(lots, {
+                    time = e.time, last = e.last, qty = missing, crafts = math.max((e.crafts or 1) - coveredCrafts, 1),
+                    unitCost = math.max(e.cost - coveredCost, 0) / missing, partial = e.partial or false,
+                    name = e.name, char = e.char, rebuilt = true,
+                })
+                touched[e.itemID], added = true, added + 1
+            end
+        end
+    end
+    -- The lots already kept, one a craft, become one a batch too: the 30
+    -- newest single bars would otherwise push the rebuilt ones out again
+    for itemID, lots in pairs(GoldsmithDB.craftLots) do
+        table.sort(lots, function(a, b) return (a.time or 0) < (b.time or 0) end)
+        local merged = {}
+        for _, lot in ipairs(lots) do
+            local batch = SameBatch(merged[#merged], lot)
+            if batch then
+                batch.qty = batch.qty + lot.qty
+                for id, qty in pairs(lot.used) do batch.used[id] = batch.used[id] + qty end
+                batch.last, batch.crafts = lot.last or lot.time, (batch.crafts or 1) + (lot.crafts or 1)
+                touched[itemID] = true
+            else
+                table.insert(merged, lot)
+            end
+        end
+        if touched[itemID] then
+            while #merged > CRAFT_LOT_LIMIT do table.remove(merged, 1) end
+            GoldsmithDB.craftLots[itemID] = merged
+        end
+    end
+    if next(touched) then craftLotsVersion = craftLotsVersion + 1 end
+    return added
+end
+
 function addon:RecordCraftLot(recipe, resultData, usedReagents, isOrder, orderTerms)
     local made = resultData.quantity or 0
     if made <= 0 then return end
@@ -3154,7 +3238,14 @@ function addon:RecordCraftLot(recipe, resultData, usedReagents, isOrder, orderTe
         -- Checked now, so not again later against later prices
         lot.priceChecked = true
     end
-    table.insert(lots, lot)
+    local batch = SameBatch(lots[#lots], lot)
+    if batch then
+        batch.qty = batch.qty + lot.qty
+        for id, qty in pairs(lot.used) do batch.used[id] = batch.used[id] + qty end
+        batch.last, batch.crafts = lot.time, (batch.crafts or 1) + 1
+    else
+        table.insert(lots, lot)
+    end
     while #lots > CRAFT_LOT_LIMIT do
         table.remove(lots, 1)
     end

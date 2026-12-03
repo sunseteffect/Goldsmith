@@ -671,38 +671,202 @@ end
 -- the same amount first, else the oldest. A stack can come in several
 -- mails, so it's counted by quantity.
 local wonMailsTaken = {}
+-- How far a buy's other mails can be from it, in seconds
+local MAIL_SPLIT_WINDOW = 3600
+
+-- A take the game turned down (MAIL_FAILED) is taken back, so the retry
+-- counts once. TSM's Open all tries a failed mail again on its next pass,
+-- and by then the mail's days left (in the key above) had moved: the
+-- retry found its purchase already matched and wrote a second one. 6 of
+-- 67 disenchant buys on 2026-11-29 (Glowstar Rod 4g, Burnside Rifle
+-- 4g 20s, a Salvager...: 9.3g never spent), and Solid Stone x92 on 11-26.
+-- Only the latest take, until it's answered: openers (TSM, the game's
+-- Open all) wait for each answer before the next.
+-- { key, entry, created, prevWon, at }
+local wonTake
 
 local function OnTakeWonItem(index)
     local invoiceType, invoiceName, _, bid, _, _, _, _, _, _, count = GetInboxInvoiceInfo(index)
-    if invoiceType ~= "buyer" or not invoiceName or type(bid) ~= "number" or bid <= 0 then return end
+    if invoiceType ~= "buyer" or not invoiceName or type(bid) ~= "number" or bid <= 0 then
+        wonTake = nil
+        return
+    end
     local daysLeft = select(7, GetInboxHeaderInfo(index))
     count = count or 1
-    local key = table.concat({ invoiceName, bid, count, tostring(daysLeft) }, ":")
-    if wonMailsTaken[key] then return end
+    -- The mail by when it arrived (to the second): its days left move on
+    -- between a take and a retry of it, its arrival doesn't. A retry the
+    -- game's answer didn't undo wrote a second purchase (Regal Mantle of
+    -- Arcane Protection, 2026-11-29: one bought, two in the ledger).
+    local sent = type(daysLeft) == "number" and math.floor(time() - (30 - daysLeft) * 86400 + 0.5)
+    local base = table.concat({ invoiceName, bid, count }, ":")
+    local key = base .. ":" .. tostring(sent or daysLeft)
+    -- The same mail again (TakeInboxItem and AutoLootMailItem, a retry): its take stays
+    if wonMailsTaken[key] or (sent and (wonMailsTaken[base .. ":" .. (sent - 1)] or wonMailsTaken[base .. ":" .. (sent + 1)])) then
+        return
+    end
     wonMailsTaken[key] = true
+    wonTake = nil
     local _, itemID = GetInboxItem(index, 1)
+    if type(itemID) ~= "number" then itemID = nil end
     local link = GetInboxItemLink(index, 1)
     local name = type(link) == "string" and link:match("%[(.-)%]")
-    name = name and name:gsub("%s*|A.-|a", "") or invoiceName
+    name = name and name:gsub("%s*|A.-|a", "")
+    -- A name not loaded yet is blank: the invoice's, else the item's. None
+    -- at all: matched by item (2026-11-29: a Hillman's Shoulders mail with
+    -- no name wrote a second purchase, named "")
+    if not name or name == "" then name = invoiceName ~= "" and invoiceName or nil end
+    if not name and itemID then name = C_Item.GetItemNameByID(itemID) end
+    if name == "" then name = nil end
     local since, match = time() - 32 * 86400, nil
     for _, e in ipairs(addon.ledger:getAll()) do
         if e.type == "COST" and e.kind == "PURCHASE" and (e.timestamp or 0) >= since
-            and (e.item == name or e.item == invoiceName) and (e.wonQty or 0) < (e.quantity or 1) then
+            and (name and (e.item == name or e.item == invoiceName) or not name and itemID and e.itemID == itemID)
+            and (e.wonQty or 0) < (e.quantity or 1) then
             if e.totalCopper == bid then match = e break end
             match = match or e
         end
     end
     if match then
+        wonTake = { key = key, entry = match, prevWon = match.wonQty, at = GetTime() }
         match.wonQty = math.min((match.wonQty or 0) + count, match.quantity or 1)
         return
     end
-    local prof = addon:GetProfessionForItemName(name) or "Unassigned"
     -- When it arrived (bought then, give or take): the mail's 30 days
     local arrived = daysLeft and daysLeft <= 30 and time() - math.floor((30 - daysLeft) * 86400) or time()
-    addon.ledger:addCost(prof, name, count, bid, "PURCHASE", type(itemID) == "number" and itemID or nil,
-        { timestamp = arrived, wonQty = count })
+    -- A stack already matched in full, same price and amount, from the
+    -- last hour: this is another of its own mails. Forever sends a big
+    -- buy in several, each invoiced for the whole buy, and days left is
+    -- only read when the inbox updates, so the key above drifts with every
+    -- second spent taking them: 280 Mithril Ore written four times, Long
+    -- Elegant Feather x40 twice (user, 2026-12-01: "the history shows i
+    -- spent way more"). Single items aren't sent that way.
+    if count > 1 then
+        for _, e in ipairs(addon.ledger:getAll()) do
+            if e.type == "COST" and e.kind == "PURCHASE" and e.totalCopper == bid and e.quantity == count
+                and (e.wonQty or 0) >= count and math.abs((e.timestamp or 0) - arrived) <= MAIL_SPLIT_WINDOW
+                and (name and (e.item == name or e.item == invoiceName) or itemID and e.itemID == itemID) then
+                return
+            end
+        end
+    end
+    name = name or invoiceName
+    local prof = addon:GetProfessionForItemName(name) or "Unassigned"
+    local added = addon.ledger:addCost(prof, name, count, bid, "PURCHASE", itemID,
+        { timestamp = arrived, wonQty = count, fromMail = true })
+    wonTake = added and { key = key, entry = added, created = true, at = GetTime() }
     addon:Notify("money", "Bought %s for %s (from its AH mail)", name, ChatGold(bid))
     if addon.Refresh then addon.Refresh() end
+end
+
+local WON_TAKE_ANSWER = 10
+-- Turned down with only an error on screen: bags full (the user's
+-- Blasthorn Bow, 2026-11-29: "i had run out of inventory space for that
+-- bow when taking out of the mail"), or one more than you can carry.
+-- Other errors (out of range, not enough mana) say nothing about the take.
+local TAKE_ERRORS = {}
+for _, key in ipairs({ "ERR_INV_FULL", "ERR_BAG_FULL", "ERR_ITEM_MAX_COUNT", "ERR_MAIL_DATABASE_ERROR" }) do
+    if _G[key] then TAKE_ERRORS[_G[key]] = true end
+end
+local wonEvents = CreateFrame("Frame")
+for _, event in ipairs({ "MAIL_FAILED", "MAIL_SUCCESS", "CLOSE_INBOX_ITEM", "MAIL_CLOSED", "UI_ERROR_MESSAGE" }) do
+    wonEvents:RegisterEvent(event)
+end
+wonEvents:SetScript("OnEvent", function(_, event, _, message)
+    local failed = event == "MAIL_FAILED"
+    if event == "UI_ERROR_MESSAGE" then
+        if type(message) ~= "string" or (issecretvalue and issecretvalue(message)) or not TAKE_ERRORS[message] then return end
+        failed = true
+    end
+    local take = wonTake
+    wonTake = nil
+    if not failed or not take or GetTime() - take.at > WON_TAKE_ANSWER then return end
+    if take.created then
+        addon.ledger:remove(take.entry.id)
+    else
+        take.entry.wonQty = take.prevWon
+    end
+    wonMailsTaken[take.key] = nil
+    if addon.Refresh then addon.Refresh() end
+end)
+
+-- Purchases written twice by that retry, before the fix (once): the
+-- second copy came from the mail, so it's out of order (written after
+-- later buys), within 15 s of its twin, with the same character, item,
+-- quantity and price, both matched to a mail. Two real buys alike are
+-- written in order, so they stay.
+function addon:RepairMailDuplicates()
+    if GoldsmithDB.mailDuplicatesRepaired then return end
+    local all, drop = addon.ledger:getAll(), {}
+    for bi, b in ipairs(all) do
+        if b.type == "COST" and b.kind == "PURCHASE" and b.wonQty and b.wonQty == b.quantity then
+            for ai = bi - 1, math.max(bi - 300, 1), -1 do
+                local a = all[ai]
+                local gap = (b.timestamp or 0) - (a.timestamp or 0)
+                if a.type == "COST" and a.kind == "PURCHASE" and gap >= 0 and gap <= 15
+                    and a.character == b.character and a.item == b.item and a.quantity == b.quantity
+                    and a.totalCopper == b.totalCopper and a.wonQty == a.quantity and not drop[a.id] then
+                    local outOfOrder = false
+                    for ci = ai + 1, bi - 1 do
+                        if (all[ci].timestamp or 0) > (b.timestamp or 0) + 1 then outOfOrder = true break end
+                    end
+                    if outOfOrder then drop[b.id] = true end
+                    break
+                end
+            end
+        end
+    end
+    local n, gold = 0, 0
+    for id in pairs(drop) do
+        local e = addon.ledger:remove(id)
+        if e then n, gold = n + 1, gold + (e.totalCopper or 0) end
+    end
+    if n > 0 then
+        addon:Notify("money", "Removed %d purchases saved twice (%s never spent)", n, ChatGold(gold))
+    end
+    GoldsmithDB.mailDuplicatesRepaired = true
+end
+
+-- Stacks written again by a later mail of the same buy, before the fix
+-- above (once). The copy came from the mail, so it's out of order
+-- (written after later entries), or has no name (not loaded yet), or
+-- follows a copy within seconds. Same character, amount and price, both
+-- matched to their mails, within 15 minutes. Real buys alike are written
+-- in order, so they stay.
+function addon:RepairMailSplitDuplicates()
+    if GoldsmithDB.mailSplitRepaired then return end
+    local all, drop = addon.ledger:getAll(), {}
+    local function Full(e)
+        return e.type == "COST" and e.kind == "PURCHASE" and (e.quantity or 0) > 1 and e.wonQty == e.quantity
+    end
+    for bi, b in ipairs(all) do
+        if Full(b) then
+            for ai = bi - 1, math.max(bi - 300, 1), -1 do
+                local a = all[ai]
+                local gap = (b.timestamp or 0) - (a.timestamp or 0)
+                if Full(a) and a.character == b.character and a.quantity == b.quantity and a.totalCopper == b.totalCopper
+                    and (a.item == b.item or (a.item == "" or b.item == "") and a.itemID and a.itemID == b.itemID)
+                    and gap >= -2 and gap <= 900 then
+                    local copy = (drop[a.id] and gap <= 15) or (b.item == "" and a.item ~= "")
+                    if not copy then
+                        for ci = ai + 1, bi - 1 do
+                            if (all[ci].timestamp or 0) > (b.timestamp or 0) + 1 then copy = true break end
+                        end
+                    end
+                    if copy then drop[b.id] = true end
+                    break
+                end
+            end
+        end
+    end
+    local n, gold = 0, 0
+    for id in pairs(drop) do
+        local e = addon.ledger:remove(id)
+        if e then n, gold = n + 1, gold + (e.totalCopper or 0) end
+    end
+    if n > 0 then
+        addon:Notify("money", "Removed %d purchases saved twice from their AH mails (%s never spent)", n, ChatGold(gold))
+    end
+    GoldsmithDB.mailSplitRepaired = true
 end
 
 -- How many one auction sells. Forever's search rows can say more than the
@@ -786,6 +950,10 @@ function addon:RepairAuctionQuantities()
     if not waiting then GoldsmithDB.auctionQuantitiesRepaired = true end
 end
 
+-- Confirmed before their gold left: { spent, time }. That gold leaving is
+-- theirs, not another buy's at the same price (see MatchItemBuy).
+local paidAhead = {}
+
 local function OnPlaceBid(auctionID, bid)
     local r = FindAuction(auctionID)
     local itemID = r and r.itemKey and r.itemKey.itemID
@@ -793,6 +961,9 @@ local function OnPlaceBid(auctionID, bid)
     local now = GetTime()
     for id, b in pairs(itemBuys) do
         if now - b.time > ITEM_BUY_TIMEOUT then itemBuys[id] = nil end
+    end
+    for i = #paidAhead, 1, -1 do
+        if now - paidAhead[i].time > ITEM_BUY_TIMEOUT then table.remove(paidAhead, i) end
     end
     -- The link's name, so "of the Bear" stays on it as it does on sale mail
     local name = type(r.itemLink) == "string" and r.itemLink:match("%[(.-)%]")
@@ -803,23 +974,65 @@ local function OnPlaceBid(auctionID, bid)
     knownMoney = knownMoney or GetMoney()
 end
 
-local function RecordItemBuy(auctionID)
-    local b = itemBuys[auctionID]
-    if not b then return end
-    itemBuys[auctionID] = nil
+-- Several buys at one price in flight (buying down a deal row) and one of
+-- them turned down by the AH: the gold of one that went through was put on
+-- the one that didn't, and the real one's "went through" recorded it again
+-- (user, 2026-11-29: 3 of 101 purchases never happened, 1g15; and names
+-- swapped between same-price buys). So gold leaving marks the oldest buy
+-- at that price as paid without closing it, and "went through" closes it:
+-- if another buy at its price was marked paid instead, that record becomes
+-- this one's. Gold leaving after "went through" is that buy's own.
+local function AddItemBuy(b)
     local prof = addon:GetProfessionForItemName(b.name) or "Unassigned"
-    addon.ledger:addCost(prof, b.name, b.quantity, b.spent, "PURCHASE", b.itemID)
+    local entry = addon.ledger:addCost(prof, b.name, b.quantity, b.spent, "PURCHASE", b.itemID)
     if b.quantity > 1 then
         addon:Notify("money", "Bought %s x%d for %s", b.name, b.quantity, ChatGold(b.spent))
     else
         addon:Notify("money", "Bought %s for %s", b.name, ChatGold(b.spent))
     end
     if addon.Refresh then addon.Refresh() end
+    return entry
 end
 
-local function MatchItemBuy(drop)
+-- The oldest buy at this price, paid (marked by its gold leaving) or not
+local function OldestBuy(spent, paid)
+    local best
     for auctionID, b in pairs(itemBuys) do
-        if b.spent == drop then return RecordItemBuy(auctionID) end
+        if b.spent == spent and (b.entry ~= nil) == paid and (not best or b.time < itemBuys[best].time) then best = auctionID end
+    end
+    return best
+end
+
+-- The game says it went through
+local function RecordItemBuy(auctionID)
+    local b = itemBuys[auctionID]
+    if not b then return end
+    itemBuys[auctionID] = nil
+    if b.entry then return end
+    local other = OldestBuy(b.spent, true)
+    if other then
+        -- Its gold was put on another buy at this price: the record is this one's
+        local o = itemBuys[other]
+        o.entry.item, o.entry.itemID, o.entry.quantity = b.name, b.itemID, b.quantity
+        o.entry = nil
+        return
+    end
+    AddItemBuy(b)
+    table.insert(paidAhead, { spent = b.spent, time = GetTime() })
+end
+
+-- That exact gold left
+local function MatchItemBuy(drop)
+    for i, p in ipairs(paidAhead) do
+        if p.spent == drop then
+            table.remove(paidAhead, i)
+            return
+        end
+    end
+    local auctionID = OldestBuy(drop, false)
+    if auctionID then
+        local b = itemBuys[auctionID]
+        b.entry = AddItemBuy(b)
     end
 end
 
@@ -1244,6 +1457,12 @@ function addon:Initialize()
     addon:RepairAidProfession()
     -- Forever purchases saved as Inscription (once)
     addon:RepairForeverInscription()
+    -- Purchases written twice when a mail take was retried (once)
+    addon:RepairMailDuplicates()
+    -- Stacks written again by a later mail of the same buy (once)
+    addon:RepairMailSplitDuplicates()
+    -- Crafts that fell out of craftLots, back from the craft log (once)
+    addon:RepairCraftLotBatches()
     -- A one-off repair of the developer's own Missive lots, done and removed
     GoldsmithDB.harmoniousLotsRepaired = nil
     -- Keep history for (Settings); after login settles, like the other chores

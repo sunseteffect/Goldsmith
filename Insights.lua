@@ -2771,9 +2771,10 @@ History = function(filters)
                     costed, costQty = 0, 0
                     table.insert(rows, batch)
                 end
-                batch.time = lot.time or batch.time
+                -- A lot can hold a whole batch (Pricing.lua SameBatch)
+                batch.time = lot.last or lot.time or batch.time
                 batch.qty = batch.qty + (lot.qty or 0)
-                batch.crafts = batch.crafts + 1
+                batch.crafts = batch.crafts + (lot.crafts or 1)
                 table.insert(batch.lots, lot)
                 if lot.unitCost then
                     costed = costed + lot.unitCost * (lot.qty or 0)
