@@ -649,15 +649,15 @@ local function RecordVendorPrices()
     end
     for i = 1, count do
         local itemID = GetMerchantItemID(i)
-        local price, stackCount, hasExtendedCost
+        local price, stackCount, numAvailable, hasExtendedCost
         if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
             local info = C_MerchantFrame.GetItemInfo(i)
             if info then
-                price, stackCount, hasExtendedCost = info.price, info.stackCount, info.hasExtendedCost
+                price, stackCount, numAvailable, hasExtendedCost = info.price, info.stackCount, info.numAvailable, info.hasExtendedCost
             end
         elseif GetMerchantItemInfo then
             local _
-            _, _, price, stackCount, _, _, _, hasExtendedCost = GetMerchantItemInfo(i)
+            _, _, price, stackCount, numAvailable, _, _, hasExtendedCost = GetMerchantItemInfo(i)
         end
         -- A recipe for sale ("Plans: Steel Plate Helm"): where to learn it
         if addon.isForever and price and price > 0 and not hasExtendedCost then
@@ -667,7 +667,11 @@ local function RecordVendorPrices()
             local output = taught and RecipeOutputByName(taught)
             if output then RecordRecipeSource(output, "vendor", price) end
         end
-        if itemID and price and price > 0 and not hasExtendedCost then
+        -- Not a vendor in limited stock (numAvailable 0 or more; -1 is
+        -- unlimited): an herb vendor's 2 Mageroyal made the queue say "Buy
+        -- from vendor: 10 Mageroyal" (user, Forever, 2026-12-02)
+        local limited = type(numAvailable) == "number" and numAvailable >= 0
+        if itemID and price and price > 0 and not hasExtendedCost and not limited then
             local unit = price / math.max(stackCount or 1, 1)
             if GoldsmithDB.vendorPrices[itemID] ~= unit and Used(itemID) then changed = true end
             GoldsmithDB.vendorPrices[itemID] = unit
@@ -4714,6 +4718,18 @@ function addon:InitializePricing()
     GoldsmithDB.unlearned = GoldsmithDB.unlearned or {}
     GoldsmithDB.enchants = GoldsmithDB.enchants or {}
     GoldsmithDB.vendorPrices = GoldsmithDB.vendorPrices or {}
+    -- Once: prices saved from limited-stock vendors before they were
+    -- skipped. These materials are only sold a few at a time (vanilla's
+    -- vendor lists): herbs, leathers, engineering parts, dusts. An unlimited
+    -- vendor that sells one records it again.
+    if not GoldsmithDB.limitedVendorRepaired then
+        for _, itemID in ipairs({ 765, 785, 2319, 2447, 2449, 2453, 3355, 3356, 3357, 3358, 4234, 4304,
+            4357, 4361, 4363, 4364, 4371, 4378, 4382, 4404, 6533, 8170, 8845, 8846, 10938, 10940, 12810,
+            13463, 13464, 14256 }) do
+            GoldsmithDB.vendorPrices[itemID] = nil
+        end
+        GoldsmithDB.limitedVendorRepaired = true
+    end
     -- Skill a recipe needs (item it makes -> rank), for Not learned yet's
     -- hover: the game only says at a trainer, so read when one opens. Vendor
     -- and drop recipes have no number (user, 2026-11-06).
