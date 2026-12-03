@@ -414,7 +414,9 @@ local function Create(parent)
     view.list:SetPoint("TOPLEFT", 0, -(TOP_HEIGHT + 12))
     view.list:SetPoint("BOTTOMRIGHT", 0, 22)
     view.footer = UI.Text(parent, "small", "muted")
-    view.footer:SetPoint("BOTTOMLEFT", 2, 2)
+    -- Clear of the World of Warcraft look's carved corner, which sits over
+    -- the screens and hid "1 match" (user, 2026-12-02)
+    view.footer:SetPoint("BOTTOMLEFT", addon.theme and addon.theme.game and 40 or 2, 2)
     view.footer:SetPoint("BOTTOMRIGHT", -2, 2)
     view.footer:SetJustifyH("LEFT")
     return view

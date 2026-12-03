@@ -2025,14 +2025,29 @@ local function NameArrived(itemID)
     end)
 end
 
+-- Forever doesn't always say when a name came in: The Green Tower still
+-- wasn't found until seen at the AH (user, 2026-12-02). So item info is
+-- asked for too (the older way, which loads it), and the index is rebuilt
+-- NAME_LATE and 4 x NAME_LATE seconds after the last batch, event or not.
+local NAME_LATE = 5
+-- Names a scan got from the AH after it was saved (Scan.lua)
+function addon:ScanNamesChanged() itemIndexCache:Clear() end
+
 local function AskNames()
     if askingNames then return end
     askingNames = true
     local function Next()
         for _ = 1, NAME_BATCH do
             local itemID = table.remove(nameQueue)
-            if not itemID then askingNames = false return end
+            if not itemID then
+                askingNames = false
+                -- Again later, for names the server is slow with
+                for _, wait in ipairs({ NAME_LATE, NAME_LATE * 4 }) do C_Timer.After(wait, function() itemIndexCache:Clear() end) end
+                return
+            end
             C_Item.RequestLoadItemDataByID(itemID)
+            local GetInfo = C_Item.GetItemInfo or GetItemInfo
+            if GetInfo then GetInfo(itemID) end
         end
         C_Timer.After(NAME_PAUSE, Next)
     end
@@ -2149,7 +2164,8 @@ local function BuildItemIndex()
         for n, itemID in ipairs(addon:Keys(scan.prices)) do
             if n % 256 == 0 then addon:Yield() end
             if type(itemID) == "number" and not byID[itemID] then
-                local name = nameOf(itemID)
+                -- The name the scan saw (Scan.lua), else the game's
+                local name = (scan.names and scan.names[itemID]) or nameOf(itemID)
                 if name and name ~= "" then Add(itemID, name, {}) else WantName(itemID) end
             end
         end

@@ -229,6 +229,84 @@ local function RecordScanItems(method, items)
     GoldsmithDB.scanItemsSeen = seen
 end
 
+-- Forever: item names for the scan, from the AH. The game won't look up an
+-- item you haven't seen (The Green Tower: no name and no item info, even
+-- when asked; user, 2026-12-02), but the AH answers its own window, which
+-- is why browsing made the item show in Items search. A full scan reads
+-- names with its listings; a page scan has only item keys, so their names
+-- are asked of the AH after it's saved, KEY_BATCH at a time, and read
+-- back twice after the last batch (no event waited for: Forever doesn't
+-- always send one). Names the last scan had are kept.
+local KEY_BATCH, KEY_PAUSE, READ_CHUNK = 50, 0.2, 500
+local function KeyName(key)
+    local ok, info = pcall(C_AuctionHouse.GetItemKeyInfo, key)
+    local name = ok and type(info) == "table" and info.itemName
+    if type(name) == "string" and name ~= "" then return name end
+end
+
+-- A page's new rows, as they arrive: names the last scan didn't have are
+-- asked for now, so most are in by the end of the scan
+local function AskPageNames(rows)
+    local known = GoldsmithDB.ownScan and GoldsmithDB.ownScan.names or {}
+    run.names = run.names or {}
+    for _, r in ipairs(rows) do
+        local key = r.itemKey
+        local id = key and key.itemID
+        if id and (key.battlePetSpeciesID or 0) == 0 and not known[id] and not run.names[id] then
+            run.names[id] = KeyName(key) or nil
+        end
+    end
+end
+
+local function AskKeyNames(scan, keys, previous)
+    scan.names = scan.names or {}
+    local old = previous and previous.names or {}
+    local missing = {}
+    for _, key in ipairs(keys) do
+        local id = key.itemID
+        if not scan.names[id] then scan.names[id] = old[id] end
+        if not scan.names[id] then missing[#missing + 1] = key end
+    end
+    if #missing == 0 then return end
+    local function ReadAll()
+        local i, got = 0, 0
+        local function Step()
+            if GoldsmithDB.ownScan ~= scan then return end
+            for _ = 1, READ_CHUNK do
+                i = i + 1
+                local key = missing[i]
+                if not key then
+                    if got > 0 and addon.ScanNamesChanged then addon:ScanNamesChanged() end
+                    return
+                end
+                if not scan.names[key.itemID] then
+                    local name = KeyName(key)
+                    if name then scan.names[key.itemID], got = name, got + 1 end
+                end
+            end
+            C_Timer.After(0, Step)
+        end
+        Step()
+    end
+    local i = 0
+    local function Next()
+        if GoldsmithDB.ownScan ~= scan then return end
+        for _ = 1, KEY_BATCH do
+            i = i + 1
+            local key = missing[i]
+            if not key then
+                C_Timer.After(3, ReadAll)
+                C_Timer.After(15, ReadAll)
+                return
+            end
+            local name = KeyName(key)
+            if name then scan.names[key.itemID] = name end
+        end
+        C_Timer.After(KEY_PAUSE, Next)
+    end
+    Next()
+end
+
 local StartPages -- below
 local sendingQuery = false -- the page scan's own browse search is being sent
 local function Finish(prices, auctions, method)
@@ -283,6 +361,7 @@ local function Finish(prices, auctions, method)
         time = time(), method = method, auctions = auctions, items = items, group = addon:RealmGroup(),
         realm = addon:RealmName(),
         seconds = time() - run.started, borrowed = run.borrowed or nil, prices = prices,
+        names = run.names,
     }
     -- The neutral AH: kept apart, and nothing else changes (no price
     -- history, Sell now or refresh: none of it reads this scan). Buy to
@@ -299,7 +378,9 @@ local function Finish(prices, auctions, method)
         UpdatePanel()
         return
     end
+    local previous = GoldsmithDB.ownScan
     GoldsmithDB.ownScan = scan
+    if addon.isForever and run.keys then AskKeyNames(scan, run.keys, previous) end
     -- How many pages it took, for the next page scan's percent; only from
     -- a scan that's kept (a cut-short one remembered 6 and showed 99% from
     -- page 6 of 69; user, 2026-10-31) and reached the end: an AH mount's
@@ -409,8 +490,25 @@ local function ReadFullScan()
             -- name, texture, count, quality, usable, level, levelType, minBid,
             -- minIncrement, buyout, bid, highBidder, bidder, owner, ownerFull,
             -- saleStatus, itemID, hasAllInfo
-            local okI, _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID =
+            local okI, name, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID =
                 pcall(api.GetReplicateItemInfo, n)
+            -- Forever: the names too. The game won't look up an item you haven't
+            -- seen, so Items search missed The Green Tower, in the scan and on
+            -- the AH (user, 2026-12-02: name and item info both nil)
+            if okI and addon.isForever and type(itemID) == "number" then
+                run.names = run.names or {}
+                if type(name) == "string" and name ~= "" then
+                    run.names[itemID] = name
+                elseif not run.names[itemID] and C_AuctionHouse.MakeItemKey then
+                    -- Blank until loaded: asked of the AH after (AskKeyNames)
+                    run.keys, run.keyed = run.keys or {}, run.keyed or {}
+                    if not run.keyed[itemID] then
+                        run.keyed[itemID] = true
+                        local okK, key = pcall(C_AuctionHouse.MakeItemKey, itemID)
+                        if okK and key then table.insert(run.keys, key) end
+                    end
+                end
+            end
             if okI and type(buyout) == "number" and buyout > 0 and type(count) == "number" and count > 0
                 and Priced(itemID) then
                 count = addon:ReplicateUnits(count, itemID)
@@ -442,6 +540,11 @@ local function FinishPages()
     for _, r in ipairs(ok and type(results) == "table" and results or {}) do
         local key = r.itemKey
         local itemID, price = key and key.itemID, r.minPrice
+        -- One key an item, for its name (AskKeyNames)
+        if addon.isForever and run and itemID and (key.battlePetSpeciesID or 0) == 0 then
+            run.keys, run.keyed = run.keys or {}, run.keyed or {}
+            if not run.keyed[itemID] then run.keyed[itemID] = true; table.insert(run.keys, key) end
+        end
         if (key and key.battlePetSpeciesID or 0) == 0 and type(price) == "number" and price > 0 and Priced(itemID) then
             local p = prices[itemID]
             if not p then
@@ -565,7 +668,7 @@ for _, event in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICAT
     "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" }) do
     events:RegisterEvent(event)
 end
-events:SetScript("OnEvent", function(_, event)
+events:SetScript("OnEvent", function(_, event, added)
     if event == "AUCTION_HOUSE_SHOW" then
         ahOpen = true
         neutralAH = addon.isForever and UnitExists("npc") and UnitFactionGroup("npc") == nil or false
@@ -598,6 +701,10 @@ events:SetScript("OnEvent", function(_, event)
     elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
         if run and run.phase == "pages" then
             run.pages = run.pages + 1
+            -- Ask the AH for names as each page comes in, while you're there
+            -- anyway: waiting at the AH after the scan isn't something a
+            -- player does (user, 2026-12-02)
+            if addon.isForever and type(added) == "table" then AskPageNames(added) end
             run.lastPage, run.askedAgain = GetTime(), nil
             UpdatePanel()
             NextPage()
