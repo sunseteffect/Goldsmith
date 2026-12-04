@@ -2546,9 +2546,14 @@ local CRAFT_LOG_GAP = 5 * 60
 local CRAFT_LOG_DAYS = 90
 local CRAFT_LOG_MAX = 5000
 
+-- Each field on its own: saved data with craftBatches = {} (no entries)
+-- errored on every craft (GitHub issue by dgxyzw, 2026-12-04)
 local function CraftLog()
-    GoldsmithDB.craftBatches = GoldsmithDB.craftBatches or { since = time(), entries = {} }
-    return GoldsmithDB.craftBatches
+    GoldsmithDB.craftBatches = GoldsmithDB.craftBatches or {}
+    local log = GoldsmithDB.craftBatches
+    log.since = log.since or time()
+    log.entries = log.entries or {}
+    return log
 end
 
 local function LogCraft(itemID, lot)

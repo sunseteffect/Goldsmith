@@ -66,4 +66,17 @@ local mine = addon:GetHistory({ prof = "All", kind = "Craft", character = addon.
 local n = 0
 for _, r in ipairs(mine) do if r.itemID == ITEM then n = n + 1 end end
 bench.Equal("for this character", n, 2)
+
+-- Saved data with craftBatches = {} (no entries) errored on every craft
+-- (GitHub issue by dgxyzw, 2026-12-04): its fields are filled in, kept
+GoldsmithDB.craftBatches = {}
+addon:RecordCraftLot(recipe, { itemID = ITEM, quantity = 2 }, {})
+bench.Equal("empty log: no errors", #bench.TakeErrors(), 0)
+log = GoldsmithDB.craftBatches
+bench.Equal("empty log: craft logged", log.entries and #log.entries, 1)
+bench.Check("empty log: since set", log.since ~= nil)
+GoldsmithDB.craftBatches = { since = 12345 }
+addon:RecordCraftLot(recipe, { itemID = ITEM, quantity = 2 }, {})
+bench.Equal("no entries: since kept", GoldsmithDB.craftBatches.since, 12345)
+bench.Equal("no entries: craft logged", #GoldsmithDB.craftBatches.entries, 1)
 bench.Done()
