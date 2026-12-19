@@ -214,7 +214,7 @@ local function MakeCount(item)
     if have > 0 then
         return 0, string.format("you have %d: more once %s", have, have == 1 and "it sells" or "they sell"), 0
     end
-    local make, why = addon:SuggestedBatch(item.recipe, item.itemID or item.recipe.outputItemID)
+    local make, why = addon:SuggestedBatch(item.recipe, item.itemID or item.recipe.outputItemID, item.charKey)
     local focused = openedFocus and openedFocus.make and openedFocus.make[item.key]
     if focused and focused > 0 and focused ~= make then
         make, why = focused, "a first try, to see if it sells"

@@ -75,9 +75,11 @@ end
 local WhyNotBase
 
 -- How many to make in one batch of an item: SuggestedQuantity on the
--- region's sales, at most SLOW_MAX_BATCH of a slow seller. Returns make
+-- region's sales, at most SLOW_MAX_BATCH of a slow seller, and no more
+-- than a cooldown lets charKey (default: logged in) craft at once: 3
+-- Arcanite Bars on a transmute (user, Forever, 2026-12-18). Returns make
 -- and why.
-function addon:SuggestedBatch(recipe, itemID)
+function addon:SuggestedBatch(recipe, itemID, charKey)
     local demand, source = addon:GetDemand(itemID, recipe.outputName)
     local make, makeReason = addon:SuggestedQuantity(recipe.outputName,
         source == "TSM region" and demand or nil, addon:IsGear(itemID))
@@ -86,7 +88,24 @@ function addon:SuggestedBatch(recipe, itemID)
         make = SLOW_MAX_BATCH
         makeReason = makeReason .. string.format(", at most %d: it sells slowly", SLOW_MAX_BATCH)
     end
+    local most, why = addon:CooldownBatch(recipe, charKey)
+    if most and make > most then
+        make = most
+        makeReason = makeReason .. string.format(", at most %d: %s", most, why)
+    end
     return make, makeReason
+end
+
+-- The most items a cooldown recipe makes at once on charKey (default:
+-- logged in): its charges ready, else one craft. nil without a cooldown.
+-- Second return: why, in a few words.
+function addon:CooldownBatch(recipe, charKey)
+    local cooldown = addon.GetRecipeCooldown and addon:GetRecipeCooldown(recipe.recipeID, charKey)
+    if not cooldown then return nil end
+    local crafts = math.max(cooldown.charges or 1, 1)
+    local most = math.max(math.floor(addon:WithCharacter(charKey or addon.charKey, addon.ItemsForCrafts,
+        addon, recipe, crafts) + 0.5), 1)
+    return most, crafts == 1 and "one craft per cooldown" or (crafts .. " charges ready")
 end
 
 -- Also "Worth a to-do at": a batch has to make that much in all, on the
@@ -989,7 +1008,7 @@ function addon:GetBestCrafts(prof, count)
                         -- Region sales only: your own are what the batch
                         -- size follows already; a slow seller a couple at
                         -- a time (SuggestedBatch)
-                        local make, makeReason = addon:SuggestedBatch(recipe, itemID)
+                        local make, makeReason = addon:SuggestedBatch(recipe, itemID, charKey)
                         -- The whole batch must make "Worth a to-do at"
                         if row.profit * make >= (addon:Setting("minLine") or 0) * 10000 then
                             table.insert(list, {
@@ -1061,7 +1080,8 @@ function addon:GetWorthATry(prof, count)
                                 key = addon:CraftKey(recipeID, row),
                                 recipe = recipe, row = row, charKey = charKey, itemID = itemID,
                                 profit = row.profit, margin = row.margin, why = why,
-                                make = addon:IsGear(itemID) and 1 or 2,
+                                make = math.min(addon:IsGear(itemID) and 1 or 2,
+                                    addon:CooldownBatch(recipe, charKey) or math.huge),
                             })
                         end
                     end
