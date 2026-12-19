@@ -571,13 +571,36 @@ end
 -- Bags in your bag slots too: two Linen Reagent Bags in use said "You
 -- have 2" on the Crafts list (user, 2026-11-13). bankBags: bags in the
 -- bank's bag slots (Forever), not in the bag count; as last seen when the
--- game can't say (the bank closed).
+-- game can't say (the bank closed). Forever keeps those in a container of
+-- their own (Characterbanktab, slot = the bank tab's number), not in
+-- equipment slots: looked for there, 2 Red Mageweave Bags in use read as
+-- 3g 35s of stock (user, 2026-12-18).
 local LAST_EQUIPPED_SLOT = 30 -- past the profession tool and gear slots
 local function BagSlotItem(bag, into)
     local ok, slot = pcall(C_Container.ContainerIDToInventoryID, bag)
     if not (ok and type(slot) == "number") then return end
     local ok2, itemID = pcall(GetInventoryItemID, "player", slot)
-    if ok2 and type(itemID) == "number" then into[itemID] = (into[itemID] or 0) + 1 return true end
+    if ok2 and type(itemID) == "number" then into[itemID] = (into[itemID] or 0) + 1 end
+end
+
+local MOST_BANK_TABS = 9 -- CharacterBankTab_1 to _9
+
+-- Adds the bags in the bank's bag slots to `into`; true if there are any
+local function BankSlotBags(into)
+    local holder = Enum.BagIndex and Enum.BagIndex.Characterbanktab
+    if not (holder and C_Bank and C_Bank.ShouldUsePlayerBagsInBank) then return false end
+    local ok, uses = pcall(C_Bank.ShouldUsePlayerBagsInBank)
+    if not (ok and uses == true) then return false end
+    local found = false
+    for slot = 1, MOST_BANK_TABS do
+        local ok2, info = pcall(C_Container.GetContainerItemInfo, holder, slot)
+        local itemID = ok2 and info and info.itemID
+        if itemID then
+            into[itemID] = (into[itemID] or 0) + 1
+            found = true
+        end
+    end
+    return found
 end
 
 local function EquippedItems(bankRead)
@@ -588,11 +611,7 @@ local function EquippedItems(bankRead)
     end
     local worn = NUM_TOTAL_EQUIPPED_BAG_SLOTS or 5
     for bag = 1, worn do BagSlotItem(bag, equipped) end
-    local found = false
-    for bag = worn + 1, worn + (NUM_BANKBAGSLOTS or 0) do
-        if BagSlotItem(bag, bankBags) then found = true end
-    end
-    if found or bankRead then
+    if BankSlotBags(bankBags) or bankRead then
         addon.char.bankBags = bankBags
     else
         bankBags = addon.char.bankBags or {}
