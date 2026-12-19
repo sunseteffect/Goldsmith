@@ -294,16 +294,44 @@ local function IsForSale(itemID, name, materials)
 end
 
 -- Gold in stock: everything Goldsmith tracks, on every character and in the
--- warband bank, valued at what it cost you (crafted items at your latest
--- crafts' cost, materials at what you paid or milled), or the AH price when
--- there's no cost.
+-- warband bank, at what selling it now would make (WorthEach). It was what
+-- it cost you until 2 Mooncloth read 2.56g with 55g on the AH (user,
+-- 2026-12-13: "I would assume gold in stock means how much it's worth if
+-- I sell it right now").
 -- Returns { value, items = { { itemID, name, count, unitValue, value,
--- crafted, heldSince, byCharacter } } (most valuable first),
+-- cost, worthFrom, crafted, heldSince, byCharacter } } (most valuable
+-- first; cost: what one cost you, crafted at your latest crafts' cost,
+-- materials at what you paid or milled),
 -- heldLong = items for sale (IsForSale) held the heldDays setting or more,
 -- heldLongValue }. heldSince is only set for items for sale.
 -- Cached until data changes, per profession and which characters count.
 local stockCache = addon:NewCache()
 local StockValue
+
+-- What one sells for now, and where that's from:
+--   "ah"       today's sell price (GetSellNowPrice) after the AH cut
+--   "vendor"   what a vendor pays: it can't go on the AH, or pays more
+--   "contents" a box you open: what's inside, on average
+--   "cost"     no AH price yet: what it cost you
+-- nil when there's none of these.
+local function WorthEach(itemID, cost)
+    local box = addon.GetBoxValue and addon:GetBoxValue(itemID)
+    if box then return box, "contents" end
+    local vendor = select(11, C_Item.GetItemInfo(itemID))
+    vendor = vendor and vendor > 0 and vendor or nil
+    if addon:CanAuction(itemID) == false then
+        if vendor then return vendor, "vendor" end
+        return nil
+    end
+    local price = addon:GetSellNowPrice(itemID)
+    if price then
+        local after = price * (1 - AH_CUT)
+        if vendor and vendor > after then return vendor, "vendor" end
+        return after, "ah"
+    end
+    if cost and cost > 0 then return cost, "cost" end
+    if vendor then return vendor, "vendor" end
+end
 
 function addon:GetStockValue(prof)
     local excluded = {}
@@ -481,16 +509,17 @@ StockValue = function(prof)
         if prof == "All" or itemProf == prof then
             local count, byCharacter = addon:GetStock(itemID)
             if count > 0 then
-                local unit
+                local cost
                 if recipe then
-                    unit = addon:GetCraftedCost(itemID, count)
+                    cost = addon:GetCraftedCost(itemID, count)
                 elseif name then
-                    unit = addon:GetOwnCost(name)
+                    cost = addon:GetOwnCost(name)
                 end
-                unit = unit or addon:GetMarketPrice(itemID)
+                local unit, worthFrom = WorthEach(itemID, cost)
                 local item = {
                     itemID = itemID, name = name or ("item " .. itemID), profession = itemProf,
                     count = count, unitValue = unit, value = unit and unit * count or 0,
+                    cost = cost, worthFrom = worthFrom,
                     crafted = recipe ~= nil, byCharacter = byCharacter,
                 }
                 result.value = result.value + item.value

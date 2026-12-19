@@ -191,7 +191,7 @@ local function FillStockTile(tile, stock, prof)
         if prof ~= "All" then
             tooltip:AddLine("Only " .. prof .. " items. Pick All professions at the top to see everything.", 1, 0.82, 0, true)
         end
-        addon:Explain(tooltip, "Valued at what it cost you, or the AH price when there's no cost.", 0.6, 0.6, 0.6, true)
+        addon:Explain(tooltip, "What it sells for now: today's AH price after the 5% cut. No AH price: what it cost you.", 0.6, 0.6, 0.6, true)
         for i = 1, math.min(#stock.items, 8) do
             local item = stock.items[i]
             tooltip:AddDoubleLine(string.format("%s x%d", item.name, item.count), Money(item.value),

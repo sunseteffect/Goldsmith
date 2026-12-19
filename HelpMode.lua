@@ -86,7 +86,7 @@ TAB_PARTS.overview = function(list)
         view.tiles[1])
     Add(list, "Sales", "Gold from your sales after the AH cut. All your characters.", view.tiles[2])
     Add(list, "Gold in stock",
-        "What the crafted items and materials you hold are worth, on every character. Click it to see them.",
+        "What the crafted items and materials you hold sell for now, on every character. Click it to see them.",
         view.tiles[3])
     if addon.isForever then
         Add(list, "Last AH scan", "When you last scanned the AH on this realm. Scan again for fresh prices.", view.tiles[4])

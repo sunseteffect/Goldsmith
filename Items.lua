@@ -330,10 +330,13 @@ local SEARCH_COLUMNS = {
 local STOCK_COLUMNS = {
     { key = "item", label = "Item" },
     { key = "have", label = "Have", width = 56, justify = "RIGHT" },
-    { key = "each", label = "Each", width = 84, justify = "RIGHT" },
-    { key = "value", label = "Value", width = 90, justify = "RIGHT" },
+    -- What selling it now makes (GetStockValue), not what it cost: 2
+    -- Mooncloth read 2.56g with 55g on the AH (user, 2026-12-13). What it
+    -- cost is Break-even, shown from then on to keep both in sight.
+    { key = "each", label = "Worth each", width = 84, justify = "RIGHT" },
+    { key = "value", label = "Worth", width = 90, justify = "RIGHT" },
     { key = "held", label = "Held", width = 64, justify = "RIGHT" },
-    { key = "breakEven", label = "Break-even", width = 80, justify = "RIGHT", hidden = true },
+    { key = "breakEven", label = "Break-even", width = 80, justify = "RIGHT" },
     { key = "price", label = "AH price", width = 90, justify = "RIGHT" },
     { key = "sellAll", label = "Sell all", width = 84, justify = "RIGHT", hidden = true },
     { key = "demand", label = "Sold/day", width = 70, justify = "RIGHT" },
@@ -774,14 +777,24 @@ local function FillStockRow(row, item)
     FillSalesCells(c, item)
 end
 
+-- Where Worth comes from (GetStockValue's worthFrom)
+local WORTH_FROM = {
+    ah = "Worth: today's AH price, after the 5% cut.",
+    vendor = "Worth: what a vendor pays.",
+    contents = "Worth: what's inside, on average.",
+    cost = "No AH price: worth what it cost you.",
+}
+
 local function StockTooltip(tooltip, item)
     tooltip:AddLine(ItemText(item.name, item.itemID), 1, 1, 1)
     addon:AddItemDescription(tooltip, item.itemID)
     for _, entry in ipairs(item.byCharacter or {}) do
         tooltip:AddDoubleLine(entry.name, addon:StockWhereText(entry), 0.8, 0.8, 0.8, 1, 1, 1)
     end
-    tooltip:AddLine(item.crafted and "Valued at what your latest crafts cost you."
-        or "Valued at what you paid, or the AH price when there's no cost.", 0.6, 0.6, 0.6, true)
+    if item.cost and item.cost > 0 then
+        tooltip:AddDoubleLine("Cost you", Money(item.cost) .. " each", 0.8, 0.8, 0.8, 1, 1, 1)
+    end
+    tooltip:AddLine(WORTH_FROM[item.worthFrom] or "No price: not counted.", 0.6, 0.6, 0.6, true)
     addon:ClickHint(tooltip, "Click to open its page.")
     addon:ShiftClickHint(tooltip, "Shift-click to search the AH for it (or link it in chat)")
 end
@@ -1610,7 +1623,7 @@ local function Create(parent)
     UI.SetTooltip(view.inBags, function(tooltip)
         tooltip:AddLine("In stock", 1, 1, 1)
         addon:Explain(tooltip, "Everything you hold on every character, in bags, " .. (addon.isForever and "banks" or "banks and the warband bank")
-            .. ", with what it's worth and how long you've had it. The Overview's Gold in stock is its total.", 0.6, 0.6, 0.6, true)
+            .. ", with what it sells for now and how long you've had it. The Overview's Gold in stock is its total.", 0.6, 0.6, 0.6, true)
     end)
     view.cheap = UI.Checkbox(landing, "Cheap materials", function(checked)
         ui.itemsCheap = checked or nil
