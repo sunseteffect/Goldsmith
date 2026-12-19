@@ -1438,6 +1438,7 @@ local function CreatePanel()
     UI.RaiseAbove(panel, ProfessionsFrame)
     panel:SetWidth(PANEL_WIDTH)
     UI.Style(panel, "floating", "borderGold")
+    UI.GameFrame(panel)
     panel:EnableMouse(true)
 
     -- Drag it anywhere; it stays put relative to the profession window
@@ -1457,13 +1458,13 @@ local function CreatePanel()
     PlacePanel()
 
     panel.title = UI.Text(panel, "label", "gold")
-    panel.title:SetPoint("TOPLEFT", 10, -10)
+    panel.title:SetPoint("TOPLEFT", 10, panel.titleY)
     panel.title:SetText("GOLDSMITH QUEUE")
     panel.open = UI.IconButton(panel, 18, ">", "Open the Queue tab", function() addon:ShowTab("queue") end,
         { font = "small" })
-    panel.open:SetPoint("TOPRIGHT", -6, -6)
+    panel.open:SetPoint("TOPRIGHT", -6, -(UI.TitleIconY(panel, 18) or 6))
     -- Left of the > button, which has the corner
-    panel.move = UI.MoveIcon(panel, 28, 7)
+    panel.move = UI.MoveIcon(panel, 28, not panel.gameFrame and 7 or nil)
 
     UI.SetTooltip(panel, function(tooltip)
         tooltip:AddLine("Goldsmith queue", 1, 1, 1)

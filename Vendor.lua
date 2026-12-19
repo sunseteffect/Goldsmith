@@ -126,11 +126,12 @@ local function CreatePanel()
     UI.RaiseAbove(panel, MerchantFrame)
     panel:SetWidth(PANEL_WIDTH)
     UI.Style(panel, "floating", "borderGold")
+    UI.GameFrame(panel)
     panel:EnableMouse(true)
     panel:SetPoint("TOPLEFT", MerchantFrame, "TOPRIGHT", 4, 0)
 
     panel.title = UI.Text(panel, "label", "gold")
-    panel.title:SetPoint("TOPLEFT", 10, -10)
+    panel.title:SetPoint("TOPLEFT", 10, panel.titleY)
     panel.title:SetText("GOLDSMITH: FOR YOUR QUEUE")
 
     panel.lines = {}

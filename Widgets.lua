@@ -143,6 +143,88 @@ function UI.Style(frame, bg, border)
     end
 end
 
+-- The panels by the game's windows (queue, bank, mail, vendor, AH) in the
+-- game's looks: the game's metal frame, not a tooltip's edge (user,
+-- 2026-12-14: "the widgets dont match the theme"). GenericMetal is as thick
+-- on every side; the main window's frame (ButtonFrameTemplateNoPortrait)
+-- has a tall title band and thin sides, which looked uneven on a small
+-- panel (user, 2026-12-15), so it's only the fallback. Faction looks tint
+-- it as they tint the window. Call after UI.Style; the panel's title goes
+-- at panel.titleY, its content from 30 down as before. Without the game's
+-- frame art the tooltip edge stays.
+local GAME_FRAME_PIECES = { "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner",
+    "TopEdge", "BottomEdge", "LeftEdge", "RightEdge" }
+-- Layout, title line, and the fill's insets inside the metal
+local GAME_FRAME_LAYOUTS = {
+    { name = "GenericMetal", titleY = -10, insets = { left = 3, right = 3, top = 3, bottom = 3 } },
+    { name = "ButtonFrameTemplateNoPortrait", titleY = -6, insets = { left = 6, right = 2, top = 21, bottom = 3 } },
+}
+-- Lays the game's frame art out on art, tinted for the faction looks.
+-- false when the game won't
+local function ApplyGameFrame(art, layoutName)
+    if not pcall(NineSliceUtil.ApplyLayoutByName, art, layoutName) then return false end
+    local tint = addon.theme.frameTint
+    if tint then
+        for _, name in ipairs(GAME_FRAME_PIECES) do
+            local piece = art[name]
+            if piece and piece.SetVertexColor then piece:SetVertexColor(tint[1], tint[2], tint[3]) end
+        end
+    end
+    return true
+end
+function UI.GameFrame(panel)
+    panel.titleY = -10
+    if not addon.theme.game or panel.gameFrame then return end
+    local util = NineSliceUtil
+    if not (util and util.ApplyLayoutByName and util.GetLayout) then return end
+    local layout
+    for _, candidate in ipairs(GAME_FRAME_LAYOUTS) do
+        if util.GetLayout(candidate.name) then
+            layout = candidate
+            break
+        end
+    end
+    if not layout then return end
+    local ok, art = pcall(CreateFrame, "Frame", nil, panel, "NineSlicePanelTemplate")
+    if not (ok and art and ApplyGameFrame(art, layout.name)) then
+        if ok and art then art:Hide() end
+        return
+    end
+    art:SetAllPoints()
+    -- Behind the panel: the title is the panel's own text, and the frame's
+    -- art would cover it from in front
+    if panel:GetFrameLevel() < 1 then panel:SetFrameLevel(1) end
+    art:SetFrameLevel(panel:GetFrameLevel() - 1)
+    art:EnableMouse(false)
+    -- Panels that grow and shrink with their list (Disenchant, queue): the
+    -- sides kept the full list's length after it emptied (user, 2026-12-18:
+    -- bars down the left and right "the size of the list when it was
+    -- full"), so the frame is laid out again at each new size
+    local lastHeight
+    panel:HookScript("OnSizeChanged", function(_, _, height)
+        height = math.floor((height or 0) + 0.5)
+        if height == lastHeight then return end
+        lastHeight = height
+        ApplyGameFrame(art, layout.name)
+    end)
+    -- The fill inside the metal
+    panel:SetBackdrop({ bgFile = addon.theme.texture, insets = layout.insets })
+    panel:SetBackdropColor(addon:Color("floating"))
+    panel.gameFrame = art
+    panel.titleY = layout.titleY
+end
+
+-- How far down a small icon or button of this size goes so it's centered
+-- on the title line of a panel in the game's frame (user, 2026-12-15: the
+-- move icon and > sat low beside the title). nil in Goldsmith's own look,
+-- where they keep their spots. Call after the title has its text.
+function UI.TitleIconY(panel, size)
+    if not (panel.gameFrame and panel.title) then return nil end
+    local height = panel.title.GetStringHeight and panel.title:GetStringHeight() or 0
+    if height <= 0 then height = 12 end
+    return math.floor(-panel.titleY + (height - size) / 2 + 0.5)
+end
+
 -- A box: "panel" (default), "header", "highlight" (gold border, for the
 -- thing to look at first) or "raised"
 local PANEL_STYLES = {
@@ -615,7 +697,7 @@ function UI.MoveIcon(panel, x, y)
     local icon = panel:CreateTexture(nil, "OVERLAY")
     icon:SetTexture("Interface\\CURSOR\\UI-Cursor-Move")
     icon:SetSize(16, 16)
-    icon:SetPoint("TOPRIGHT", -(x or 6), -(y or 6))
+    icon:SetPoint("TOPRIGHT", -(x or 6), -(y or UI.TitleIconY(panel, 16) or 6))
     icon:SetAlpha(0.8)
     return icon
 end
