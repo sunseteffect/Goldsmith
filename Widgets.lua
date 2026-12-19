@@ -144,25 +144,84 @@ function UI.Style(frame, bg, border)
 end
 
 -- The panels by the game's windows (queue, bank, mail, vendor, AH) in the
--- game's looks: the game's metal frame, not a tooltip's edge (user,
--- 2026-12-14: "the widgets dont match the theme"). GenericMetal is as thick
--- on every side; the main window's frame (ButtonFrameTemplateNoPortrait)
--- has a tall title band and thin sides, which looked uneven on a small
--- panel (user, 2026-12-15), so it's only the fallback. Faction looks tint
--- it as they tint the window. Call after UI.Style; the panel's title goes
--- at panel.titleY, its content from 30 down as before. Without the game's
--- frame art the tooltip edge stays.
+-- game's looks: the main window's metal frame (ButtonFrameTemplateNoPortrait),
+-- not a tooltip's edge (user, 2026-12-14: "the widgets dont match the
+-- theme"). Its top is the tall title band, uneven next to the thin sides on
+-- a small panel (user, 2026-12-15), so the top is made from the bottom's
+-- pieces turned upside down: the same metal on every side. GenericMetal,
+-- tried in between, was thin and stuck out at the corners (user,
+-- 2026-12-18). Faction looks tint it as they tint the window. Call after
+-- UI.Style; the panel's title goes at panel.titleY, its content from 30
+-- down as before. Without the game's frame art the tooltip edge stays.
+local GAME_FRAME_LAYOUT = "ButtonFrameTemplateNoPortrait"
 local GAME_FRAME_PIECES = { "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner",
     "TopEdge", "BottomEdge", "LeftEdge", "RightEdge" }
--- Layout, title line, and the fill's insets inside the metal
-local GAME_FRAME_LAYOUTS = {
-    { name = "GenericMetal", titleY = -10, insets = { left = 3, right = 3, top = 3, bottom = 3 } },
-    { name = "ButtonFrameTemplateNoPortrait", titleY = -6, insets = { left = 6, right = 2, top = 21, bottom = 3 } },
+-- The fill's insets inside the metal, and the title line: with the flat
+-- top, and with the title band when the top can't be flattened
+local FLAT_TOP = { titleY = -10, insets = { left = 6, right = 2, top = 3, bottom = 3 } }
+local BAND_TOP = { titleY = -6, insets = { left = 6, right = 2, top = 21, bottom = 3 } }
+
+-- Each edge pinned between its two corners, so it's exactly as long as
+-- the panel (side bars stuck out above and below short panels, user,
+-- 2026-12-18)
+local EDGE_PINS = {
+    { "LeftEdge", "TOPLEFT", "TopLeftCorner", "BOTTOMLEFT", "BOTTOMLEFT", "BottomLeftCorner", "TOPLEFT" },
+    { "RightEdge", "TOPRIGHT", "TopRightCorner", "BOTTOMRIGHT", "BOTTOMRIGHT", "BottomRightCorner", "TOPRIGHT" },
+    { "TopEdge", "TOPLEFT", "TopLeftCorner", "TOPRIGHT", "TOPRIGHT", "TopRightCorner", "TOPLEFT" },
+    { "BottomEdge", "BOTTOMLEFT", "BottomLeftCorner", "BOTTOMRIGHT", "BOTTOMRIGHT", "BottomRightCorner", "BOTTOMLEFT" },
 }
--- Lays the game's frame art out on art, tinted for the faction looks.
--- false when the game won't
-local function ApplyGameFrame(art, layoutName)
-    if not pcall(NineSliceUtil.ApplyLayoutByName, art, layoutName) then return false end
+local function PinEdges(art)
+    for _, pin in ipairs(EDGE_PINS) do
+        local edge, from, to = art[pin[1]], art[pin[3]], art[pin[6]]
+        if edge and from and to then
+            edge:ClearAllPoints()
+            edge:SetPoint(pin[2], from, pin[4])
+            edge:SetPoint(pin[5], to, pin[7])
+        end
+    end
+end
+
+-- The top corners and edge made from the bottom ones, upside down, at the
+-- bottom corners' offsets mirrored. false (nothing changed) when the game
+-- can't say which art the bottom uses.
+local FLIPS = { { "TopLeftCorner", "BottomLeftCorner" }, { "TopRightCorner", "BottomRightCorner" },
+    { "TopEdge", "BottomEdge" } }
+local function FlattenTop(art)
+    for _, flip in ipairs(FLIPS) do
+        local top, bottom = art[flip[1]], art[flip[2]]
+        if not (top and bottom and bottom.GetAtlas and bottom:GetAtlas() and bottom:GetNumPoints() > 0) then
+            return false
+        end
+    end
+    for _, flip in ipairs(FLIPS) do
+        local top, bottom = art[flip[1]], art[flip[2]]
+        top:SetAtlas(bottom:GetAtlas(), true)
+        top:SetHorizTile(false)
+        top:SetVertTile(false)
+        local ulx, uly, _, _, _, _, lrx, lry = top:GetTexCoord()
+        top:SetTexCoord(ulx, lrx, lry, uly)
+        if flip[1] ~= "TopEdge" then
+            local point, relativeTo, relativePoint, x, y = bottom:GetPoint(1)
+            top:ClearAllPoints()
+            top:SetPoint((point:gsub("BOTTOM", "TOP")), relativeTo, (relativePoint:gsub("BOTTOM", "TOP")), x, -y)
+        end
+    end
+    return true
+end
+
+function UI.GameFrame(panel)
+    panel.titleY = -10
+    if not addon.theme.game or panel.gameFrame then return end
+    local util = NineSliceUtil
+    if not (util and util.ApplyLayoutByName and util.GetLayout and util.GetLayout(GAME_FRAME_LAYOUT)) then return end
+    local ok, art = pcall(CreateFrame, "Frame", nil, panel, "NineSlicePanelTemplate")
+    if not (ok and art and pcall(util.ApplyLayoutByName, art, GAME_FRAME_LAYOUT)) then
+        if ok and art then art:Hide() end
+        return
+    end
+    local flatOK, flat = pcall(FlattenTop, art)
+    local top = flatOK and flat and FLAT_TOP or BAND_TOP
+    PinEdges(art)
     local tint = addon.theme.frameTint
     if tint then
         for _, name in ipairs(GAME_FRAME_PIECES) do
@@ -170,48 +229,17 @@ local function ApplyGameFrame(art, layoutName)
             if piece and piece.SetVertexColor then piece:SetVertexColor(tint[1], tint[2], tint[3]) end
         end
     end
-    return true
-end
-function UI.GameFrame(panel)
-    panel.titleY = -10
-    if not addon.theme.game or panel.gameFrame then return end
-    local util = NineSliceUtil
-    if not (util and util.ApplyLayoutByName and util.GetLayout) then return end
-    local layout
-    for _, candidate in ipairs(GAME_FRAME_LAYOUTS) do
-        if util.GetLayout(candidate.name) then
-            layout = candidate
-            break
-        end
-    end
-    if not layout then return end
-    local ok, art = pcall(CreateFrame, "Frame", nil, panel, "NineSlicePanelTemplate")
-    if not (ok and art and ApplyGameFrame(art, layout.name)) then
-        if ok and art then art:Hide() end
-        return
-    end
     art:SetAllPoints()
     -- Behind the panel: the title is the panel's own text, and the frame's
     -- art would cover it from in front
     if panel:GetFrameLevel() < 1 then panel:SetFrameLevel(1) end
     art:SetFrameLevel(panel:GetFrameLevel() - 1)
     art:EnableMouse(false)
-    -- Panels that grow and shrink with their list (Disenchant, queue): the
-    -- sides kept the full list's length after it emptied (user, 2026-12-18:
-    -- bars down the left and right "the size of the list when it was
-    -- full"), so the frame is laid out again at each new size
-    local lastHeight
-    panel:HookScript("OnSizeChanged", function(_, _, height)
-        height = math.floor((height or 0) + 0.5)
-        if height == lastHeight then return end
-        lastHeight = height
-        ApplyGameFrame(art, layout.name)
-    end)
     -- The fill inside the metal
-    panel:SetBackdrop({ bgFile = addon.theme.texture, insets = layout.insets })
+    panel:SetBackdrop({ bgFile = addon.theme.texture, insets = top.insets })
     panel:SetBackdropColor(addon:Color("floating"))
     panel.gameFrame = art
-    panel.titleY = layout.titleY
+    panel.titleY = top.titleY
 end
 
 -- How far down a small icon or button of this size goes so it's centered
