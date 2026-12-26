@@ -221,7 +221,8 @@ function addon:CreateLedger(store)
             local unknownLast = {} -- name -> where its latest sale is in entries
             for i, e in ipairs(entries) do
                 if i % 4 == 0 then addon:Yield() end
-                if (prof == "All" or e.profession == prof) and (not since or e.timestamp >= since) then
+                if (prof == "All" or e.profession == prof) and (not since or e.timestamp >= since)
+                    and addon:LedgerEntryShown(e) then
                     s.count = s.count + 1
                     if e.type == "REVENUE" then
                         s.sales = s.sales + e.totalCopper
@@ -232,11 +233,18 @@ function addon:CreateLedger(store)
                         end
                         local cost = e.costBasis
                         if not cost and estimateCost then
-                            local unit = estimateCost(e.item)
+                            local unit, source = estimateCost(e.item)
                             if unit then
                                 cost = unit * e.quantity
-                                s.estimated = true
+                                -- Loot isn't an estimate: it cost nothing
+                                if source == "loot" then
+                                    s.lootSales = (s.lootSales or 0) + 1
+                                else
+                                    s.estimated = true
+                                end
                             end
+                        elseif e.costSource == "loot" then
+                            s.lootSales = (s.lootSales or 0) + 1
                         end
                         if cost then
                             s.soldCost = s.soldCost + cost
@@ -278,7 +286,7 @@ function addon:CreateLedger(store)
             for i, e in ipairs(entries) do
                 if i % 4 == 0 then addon:Yield() end
                 local d = byDay[date("%Y-%m-%d", e.timestamp)]
-                if d and (prof == "All" or e.profession == prof) then
+                if d and (prof == "All" or e.profession == prof) and addon:LedgerEntryShown(e) then
                     if e.type == "REVENUE" then
                         d.sales = d.sales + e.totalCopper
                         local cost = e.costBasis
@@ -326,17 +334,19 @@ end
 -- Sales recorded before sales kept their cost get today's cost estimate,
 -- worked out once per item until data changes (summaries ask once per
 -- sale). false = no estimate.
+-- Also loot (SaleCostBasis): 0, with "loot" as its source.
 local estimateCache
 local function EstimateSaleCost(itemName)
     if not itemName then return nil end
     estimateCache = estimateCache or addon:NewCache()
     local store = estimateCache:Get()
-    local cost = store[itemName]
-    if cost == nil then
-        cost = addon:GetUnitCostBasis(itemName) or false
-        store[itemName] = cost
+    local entry = store[itemName]
+    if entry == nil then
+        local cost, _, source = addon:SaleCostBasis(itemName)
+        entry = cost and { cost, source } or false
+        store[itemName] = entry
     end
-    return cost or nil
+    if entry then return entry[1], entry[2] end
 end
 
 -- For other files that estimate old sales' cost (SalesByItem)
@@ -355,15 +365,35 @@ local summaryCache, dailyCache
 function addon:GetSummary(prof, rangeKey)
     summaryCache = summaryCache or addon:NewCache()
     local store = summaryCache:Get()
-    local id = prof .. "|" .. tostring(rangeKey)
+    local id = prof .. "|" .. tostring(rangeKey) .. "|" .. addon:FactionFilterKey()
     store[id] = store[id] or addon.ledger:getSummary(prof, EstimateSaleCost, addon:DateRangeStart(rangeKey))
+    return store[id]
+end
+
+-- Profit in the same number of days just before a date range ("today",
+-- "7d", "30d"), for the Profit on sales hover: "The 7 days before: +150g".
+-- nil for All time. Profit adds up, so it's everything since twice as far
+-- back less everything since the range began.
+function addon:GetPreviousProfit(prof, rangeKey)
+    local range = addon:GetDateRange(rangeKey)
+    local start = range.days and addon:DateRangeStart(rangeKey)
+    if not start then return nil end
+    summaryCache = summaryCache or addon:NewCache()
+    local store = summaryCache:Get()
+    local id = prof .. "|before|" .. range.key .. "|" .. addon:FactionFilterKey()
+    if not store[id] then
+        local from = start - range.days * 86400
+        local wider = addon.ledger:getSummary(prof, EstimateSaleCost, from)
+        local now = addon:GetSummary(prof, range.key)
+        store[id] = { profit = wider.profit - now.profit, days = range.days, sales = wider.sales - now.sales }
+    end
     return store[id]
 end
 
 function addon:GetDailyProfit(prof, days)
     dailyCache = dailyCache or addon:NewCache()
     local store = dailyCache:Get()
-    local id = prof .. "|" .. days
+    local id = prof .. "|" .. days .. "|" .. addon:FactionFilterKey()
     store[id] = store[id] or addon.ledger:getDailyProfit(prof, EstimateSaleCost, days)
     return store[id]
 end

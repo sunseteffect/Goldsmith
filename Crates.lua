@@ -150,11 +150,18 @@ end
 -- line under the name; the guides disagree on some, so theirs is only
 -- for when that line isn't found.
 local WRIT_COUNTS = { ["Crafted Solid Shot"] = 200 }
-local WRIT_REP = { Journeyman = 75, Expert = 125, Artisan = 200 }
+-- Writs are one-time quests since the 2026-12-08 hotfix, with more rep
+-- (was 75, 125, 200) and up to 1g, 2g 50 and 6g (was 50s, 1g, 2g):
+-- Blizzard's forum post (user, 2026-12-22: "writs got change to one time
+-- only ... they give more rep per turn in though").
+local WRIT_REP = { Journeyman = 175, Expert = 225, Artisan = 300 }
 -- What the coin pouch holds when opened, in copper: Journeyman's as a
 -- range, the others an average (the guide the user showed, 2026-11-20:
--- "for the coin puch can you put the average open value?")
-local POUCH = { Journeyman = { 500, 1900 }, Expert = { 3600 }, Artisan = { 7456 } }
+-- "for the coin puch can you put the average open value?"). Before the
+-- hotfix 5s-19s, 36s and 74s 56c; scaled since by the "up to" amounts
+-- (x2, x2.5, x3), so marked ~ until pouches opened since say better.
+local POUCH = { Journeyman = { 1000, 3800 }, Expert = { 9000 }, Artisan = { 22368 } }
+local POUCH_ESTIMATED = true
 -- What each asks for: its item ID and level, from warcraftmaps.com's
 -- links (2026-11-19, patch 1.60.1). Their levels can be wrong: Wildvine
 -- Potion's hover said Expert, not Artisan, and Elixir of Defense's
@@ -416,8 +423,25 @@ end
 -- Turning a writ in saves who took it and where: the quest's title
 -- names the item, or (if it doesn't) the one item it asks for is a
 -- writ's. Seen at the turn-in window (QUEST_PROGRESS, QUEST_COMPLETE).
-local function SaveHandIn()
+-- Done is saved per character once the quest is really turned in
+-- (QUEST_TURNED_IN): a writ is one-time since 2026-12-08, so done stays
+-- done for that character. The quest's ID is kept too, so the game can
+-- say whether another character has done it.
+local pendingWrit -- { wanted, questID }, from the turn-in window
+local function SaveHandIn(_, event, questID)
     if not addon.isForever or not GoldsmithDB then return end
+    if event == "QUEST_TURNED_IN" then
+        local p = pendingWrit
+        pendingWrit = nil
+        if not (p and addon.charKey) then return end
+        if p.questID and questID and p.questID ~= questID then return end
+        local entry = GoldsmithDB.writHandIns and GoldsmithDB.writHandIns[p.wanted]
+        if not entry then return end
+        entry.done = entry.done or {}
+        entry.done[addon.charKey] = time()
+        entry.questID = questID or p.questID
+        return
+    end
     local title = GetTitleText and GetTitleText()
     local wanted = title and title:match("^Craftsman's Writ:%s*(.-)%s*$")
     if not (wanted and WRITS[wanted]) and GetNumQuestItems and GetNumQuestItems() == 1 then
@@ -429,12 +453,29 @@ local function SaveHandIn()
     local zone = (GetRealZoneText and GetRealZoneText()) or GetZoneText()
     if not zone or zone == "" then return end
     GoldsmithDB.writHandIns = GoldsmithDB.writHandIns or {}
-    GoldsmithDB.writHandIns[wanted] = { npc = npc, zone = zone, time = time() }
+    local entry = GoldsmithDB.writHandIns[wanted] or {}
+    entry.npc, entry.zone, entry.time = npc, zone, time()
+    GoldsmithDB.writHandIns[wanted] = entry
+    pendingWrit = { wanted = wanted, questID = GetQuestID and GetQuestID() or nil }
+    if pendingWrit.questID == 0 then pendingWrit.questID = nil end
 end
 local questFrame = CreateFrame("Frame")
 questFrame:RegisterEvent("QUEST_PROGRESS")
 questFrame:RegisterEvent("QUEST_COMPLETE")
+pcall(questFrame.RegisterEvent, questFrame, "QUEST_TURNED_IN")
 questFrame:SetScript("OnEvent", SaveHandIn)
+
+-- Whether you've done a writ: turned in on this character, or the game
+-- says its quest is done here (once its ID is known)
+function addon:WritDone(name)
+    local entry = GoldsmithDB.writHandIns and GoldsmithDB.writHandIns[name]
+    if not entry then return false end
+    if entry.done and addon.charKey and entry.done[addon.charKey] then return true end
+    if entry.questID and C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
+        return C_QuestLog.IsQuestFlaggedCompleted(entry.questID) == true
+    end
+    return false
+end
 
 -- An item's ID by name: the game's when it has the item loaded, else
 -- from your last scan's items, looked up once a scan (again after a
@@ -478,12 +519,13 @@ local function WritLevel(tooltip, data)
     end
 end
 
--- "5s-19s" or "avg 36s"
+-- "~10s-38s" or "avg ~90s"
 local function PouchText(level)
     local p = POUCH[level]
     if not p then return "" end
-    if p[2] then return FormatGold(p[1]) .. "-" .. FormatGold(p[2]) end
-    return "avg " .. FormatGold(p[1])
+    local about = POUCH_ESTIMATED and "~" or ""
+    if p[2] then return about .. FormatGold(p[1]) .. "-" .. FormatGold(p[2]) end
+    return "avg " .. about .. FormatGold(p[1])
 end
 
 -- What a writ asks for and its cost at the AH: { name, count, itemID,
@@ -747,18 +789,11 @@ local WRIT_IDS = {
     ["Potion of Demonslaying"] = 264116,
 }
 
--- The start of today's quests: a writ handed in since then is done today
-local function TodayStart()
-    local left = GetQuestResetTime and GetQuestResetTime()
-    if not left or left <= 0 then return time() - 86400 end
-    return time() + left - 86400
-end
-
 -- One row per writ: { kind = "writ", name, writID, itemID, level, rep,
 -- count, writCost, itemCost, pouch, net, per, hand, done, have }. Costs
 -- are nil without a price.
 function addon:WritRows()
-    local rows, today = {}, TodayStart()
+    local rows = {}
     for name, info in pairs(WRITS) do
         if name ~= "Pearl-handled Dagger" then
             local writ = addon:WritCost("Craftsman's Writ: " .. name)
@@ -769,12 +804,11 @@ function addon:WritRows()
             local pouch = addon:WritPouch(level)
             local net = writ.cost and writCost and (writ.cost + writCost - pouch) or nil
             local hand = addon:WritHandIn(name)
-            local learned = GoldsmithDB.writHandIns and GoldsmithDB.writHandIns[name]
             table.insert(rows, {
                 kind = "writ", name = name, writID = writID, itemID = writ.itemID, level = level, rep = rep,
                 count = writ.count, writCost = writCost, itemCost = writ.cost, pouch = pouch, net = net,
                 per = net and rep and net / rep or nil, hand = hand,
-                done = learned and learned.time and learned.time >= today or false,
+                done = addon:WritDone(name),
                 have = writID and (C_Item.GetItemCount(writID, true) or 0) or 0,
                 haveItem = writ.have,
             })

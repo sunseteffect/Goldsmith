@@ -57,9 +57,9 @@ addon.RefreshWindow()
 bench.Advance(3)
 bench.Has("footer says how many", table.concat(bench.Screen(), " "), "Showing the 2 of 150 writs on the AH.", true)
 bench.Equal("cheapest first: Explosive Sheep", rows[1].name, "Explosive Sheep")
-bench.Equal("its net: 59s + 11s - 36s pouch", rows[1].net, 3400)
+bench.Equal("its net: 59s + 11s - ~90s pouch", rows[1].net, 7000 - 9000)
 bench.Equal("Wildvine second", rows[2].name, "Wildvine Potion")
-bench.Equal("Wildvine net", rows[2].net, 9954 + 630 - 3600)
+bench.Equal("Wildvine net", rows[2].net, 9954 + 630 - 9000)
 bench.Equal("hand in from the guide", rows[2].hand.zone, "Un'Goro Crater")
 
 -- The level a hover read wins over the guide's
@@ -67,29 +67,43 @@ GoldsmithDB.writLevels = { ["Explosive Sheep"] = "Journeyman" }
 rows = addon:TradeTabRows()
 local sheep
 for _, r in ipairs(rows) do if r.name == "Explosive Sheep" then sheep = r end end
-bench.Equal("hovered level: Journeyman, 75 rep", sheep.rep, 75)
-bench.Equal("its pouch: the middle of 5s-19s", sheep.pouch, 1200)
+bench.Equal("hovered level: Journeyman, 175 rep", sheep.rep, 175)
+bench.Equal("its pouch: the middle of ~10s-38s", sheep.pouch, 2400)
 
 -- Sorting by a column, then the other way
 GoldsmithDB.ui2.trade.sort = { writ = { key = "net", desc = true } }
 rows = addon:TradeTabRows()
-bench.Equal("net, highest first", rows[1].name, "Wildvine Potion")
+-- Sheep, read as Journeyman above: 70s - ~24s pouch, over Wildvine's
+-- 1g 5s - ~90s
+bench.Equal("net, highest first", rows[1].name, "Explosive Sheep")
 
--- By hand-in zone: a line per zone with its totals; done today left out
+-- By hand-in zone: a line per zone with its totals; done left out.
+-- Done is per character and for good (one-time since 2026-12-08); a
+-- hand-in from before, with no character, isn't done
 GoldsmithDB.ui2.trade.sort = {}
 GoldsmithDB.ui2.trade.group = "zone"
-GoldsmithDB.writHandIns = { ["Wildvine Potion"] = { npc = "Spark Nilminer", zone = "Un'Goro Crater", time = time() } }
+GoldsmithDB.writHandIns = {
+    ["Wildvine Potion"] = { npc = "Spark Nilminer", zone = "Un'Goro Crater", time = time() - 30 * 86400,
+        done = { [addon.charKey] = time() - 30 * 86400 } },
+    ["Explosive Sheep"] = { npc = "Alyce", zone = "Arathi Highlands", time = time() },
+    ["Elixir of Defense"] = { npc = "Rizzle", zone = "Thousand Needles", time = time(), done = { ["Other Alt-Realm"] = time() } },
+}
 rows = addon:TradeTabRows()
 bench.Equal("zone line first", rows[1].header, true)
 local ungoro
 for _, r in ipairs(rows) do if r.header and r.zone == "Un'Goro Crater" then ungoro = r end end
 bench.Check("an Un'Goro line", ungoro ~= nil)
-bench.Equal("done today: not in its totals", ungoro.count, 0)
+bench.Equal("done: not in its totals", ungoro.count, 0)
 local vine
 for _, r in ipairs(rows) do if r.name == "Wildvine Potion" then vine = r end end
-bench.Equal("Wildvine done today", vine.done, true)
+bench.Equal("Wildvine done 30 days ago: done", vine.done, true)
+local oldEntry
+for _, r in ipairs(rows) do if r.name == "Explosive Sheep" then oldEntry = r end end
+bench.Equal("hand-in from before, no character: not done", oldEntry and oldEntry.done, false)
+bench.Equal("done by another character: not done here", addon:WritDone("Elixir of Defense"), false)
 local drawn = Drawn()
-bench.Has("shows done today", drawn, "done today", true)
+bench.Has("shows done", drawn, "done", true)
+bench.HasNot("no 'done today'", drawn, "done today", true)
 bench.Has("zone line with levels", drawn, "Arathi Highlands (30-40)", true)
 
 -- By area: zones next to each other under one line (user, 2026-11-20:

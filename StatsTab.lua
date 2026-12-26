@@ -27,6 +27,7 @@ local function Count(n)
 end
 
 local function Percent(p) return p and string.format("%.0f%%", p) or "-" end
+local function Roi(p) return p and addon:RoiText(p) or "-" end
 
 local function DateText(t) return t and date("%b %d, %Y", t) or "" end
 
@@ -50,11 +51,7 @@ local function HoursText(seconds)
     return string.format("%s h", Count(hours))
 end
 
-local function ClassName(name, class)
-    local color = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
-    if color and color.colorStr then return "|c" .. color.colorStr .. name .. "|r" end
-    return name
-end
+local function ClassName(name, class) return addon:ClassColoredName(name, class) end
 
 local function CharName(key)
     if not key then return "" end
@@ -121,7 +118,7 @@ local function MoneyRows(s)
         { "From players' orders", Signed(s.orderProfit), addon:MoneyColor(s.orderProfit) },
         { "Sales after the AH cut", Money(a.revenue), "text" },
         { "What the sold items cost you", Money(a.cost), "text" },
-        { "Return on what they cost (ROI)", Percent(s.roi), s.roi and (s.roi >= 0 and "profit" or "loss") or "muted",
+        { "Return on what they cost (ROI)", Roi(s.roi), s.roi and (s.roi >= 0 and "profit" or "loss") or "muted",
           tooltip = function(t)
             White(t, "ROI")
             Grey(t, "Profit as a share of what the items you sold cost you. 100% means you doubled your gold.")
@@ -357,7 +354,7 @@ end
 
 local function ProfessionRows(s)
     return Ranked(s.professions, function(p) return addon:ProfessionIconText(p.name) .. p.name end, 6, function(t, p)
-        Pair(t, "ROI", Percent(p.roi))
+        Pair(t, "ROI", Roi(p.roi))
         if p.crafts then Pair(t, "Crafts", Count(p.crafts)) end
     end)
 end
@@ -547,7 +544,7 @@ local function BragText(s)
     local parts = { string.format("[Goldsmith] %s Goldsmith", s.title),
         Signed(s.profit) .. " lifetime profit",
         Count(s.agg.sales) .. " auctions sold" }
-    if s.roi then table.insert(parts, "ROI " .. Percent(s.roi)) end
+    if s.roi then table.insert(parts, "ROI " .. Roi(s.roi)) end
     if s.agg.best then table.insert(parts, "best sale " .. Signed(s.agg.best.profit) .. " (" .. (s.agg.best.item or "?") .. ")") end
     if s.longestStreak > 1 then table.insert(parts, s.longestStreak .. "-day profit streak") end
     local text = table.concat(parts, " · ")
@@ -674,7 +671,7 @@ local function Refresh(view, state)
         end
     end
     view.tiles[2]:Set("Lifetime profit", Signed(s.profit), addon:MoneyColor(s.profit),
-        s.roi and ("ROI " .. Percent(s.roi) .. " on what the items cost") or "after costs and deposits")
+        s.roi and ("ROI " .. Roi(s.roi) .. " on what the items cost") or "after costs and deposits")
     view.tiles[2].tooltip = MoneyRows(s)[1].tooltip
     view.tiles[3]:Set("Sales", Money(s.agg.revenue), "text", "after the AH cut")
     view.tiles[3].tooltip = function(t)

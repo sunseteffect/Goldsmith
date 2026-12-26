@@ -83,6 +83,13 @@ GameTooltip.AddLine = function(_, text) table.insert(lines, tostring(text)) end
 row:GetScript("OnEnter")(row)
 GameTooltip.AddLine, GameTooltip.AddDoubleLine = addLine, addDouble
 bench.Has("hover: bags, bank and AH", table.concat(lines, " | "), Name(others[1]) .. " 9 (5 bags, 3 bank, 1 on the AH)", true)
+-- You have comes under Make (user, 2026-12-26)
+local makeAt, haveAt
+for i, l in ipairs(lines) do
+    if l:find("^Make ") then makeAt = i end
+    if l:find("^You have ") then haveAt = i end
+end
+bench.Check("You have under Make", not makeAt or (haveAt and haveAt > makeAt), table.concat(lines, " | "))
 GameTooltip:Hide()
 
 -- Sorts by it, most first

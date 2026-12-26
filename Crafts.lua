@@ -21,7 +21,10 @@ local AH_CUT = 0.05
 local STALE_PRICE_DAYS = 3
 -- Before a price only your realm's listings back (DoubtPrice, Pricing.lua)
 local UNCONFIRMED_ICON = "|TInterface\\DialogFrame\\UI-Dialog-Icon-AlertNew:0|t "
-local TOP_HEIGHT = 26
+-- Two rows: search and Show, then the checkboxes (user, 2026-12-25: every
+-- option in view, not in a menu that closes after each pick)
+local TOP_HEIGHT = 56
+local FILTER_ROW_TOP = -32
 local FOOTER_HEIGHT = 44
 -- 172 (was 158): the notes under Cost, Sells for and Profit wrap onto a
 -- second line instead of being cut off (user, 2026-10-10)
@@ -37,21 +40,18 @@ local SEARCH_DELAY = 0.3
 local SEARCH_MIN_LETTERS = 2
 
 local Money, Signed = function(c) return addon:FormatMoney(c) end, function(c) return addon:FormatSignedMoney(c) end
--- ROI as a whole percent, rounded toward zero: 14.9% shown as "15%" looked
--- like it met a 15% minimum it didn't (2026-10-09)
-local function Roi(margin)
-    return string.format("%d%%", margin >= 0 and math.floor(margin) or math.ceil(margin))
-end
+local function Roi(margin) return addon:RoiText(margin) end
 
 -- Columns marked hidden start hidden: right-click a column name to show
 -- them (user, 2026-11-13: data people may find useful). Make and Batch
 -- show: Do this next's "6x Massive Iron Axe +1g93" lost its number and
--- total in Crafts (user, 2026-11-18).
+-- total in Crafts (user, 2026-11-18). AH price starts hidden: it's cost
+-- plus profit, and the hover has it (declutter S2, user 2026-12-26).
 local SIMPLE_COLUMNS = {
     { key = "item", label = "Item" },
     { key = "cost", label = "Cost", width = 78, justify = "RIGHT" },
     { key = "breakEven", label = "Break-even", width = 80, justify = "RIGHT", hidden = true },
-    { key = "price", label = "AH price", width = 80, justify = "RIGHT" },
+    { key = "price", label = "AH price", width = 80, justify = "RIGHT", hidden = true },
     { key = "vsUsual", label = "Vs usual", width = 60, justify = "RIGHT", hidden = true },
     { key = "profit", label = "Profit", width = 84, justify = "RIGHT" },
     { key = "margin", label = "ROI", width = 56, justify = "RIGHT" },
@@ -66,7 +66,7 @@ local CONC_COLUMNS = {
     { key = "item", label = "Item" },
     { key = "cost", label = "Cost", width = 78, justify = "RIGHT" },
     { key = "breakEven", label = "Break-even", width = 80, justify = "RIGHT", hidden = true },
-    { key = "price", label = "AH price", width = 80, justify = "RIGHT" },
+    { key = "price", label = "AH price", width = 80, justify = "RIGHT", hidden = true },
     { key = "vsUsual", label = "Vs usual", width = 60, justify = "RIGHT", hidden = true },
     { key = "profit", label = "Profit", width = 84, justify = "RIGHT" },
     { key = "margin", label = "ROI", width = 56, justify = "RIGHT" },
@@ -847,7 +847,10 @@ local function CraftTooltip(tooltip, item)
         local how = info.description
         -- "all silver" / "all gold" are short enough; a mix isn't
         if how and not how:find("^all ") then how = "a mix of material qualities" end
-        Line(tooltip, "How", (how or "") .. (info.concentrate and " + concentration" or ""))
+        -- With Ctrl: jargon on a first look; the plan shows the mix
+        -- (declutter S4, user 2026-12-26)
+        addon:ExplainDouble(tooltip, "How", (how or "") .. (info.concentrate and " + concentration" or ""),
+            LABEL[1], LABEL[2], LABEL[3], VALUE[1], VALUE[2], VALUE[3])
         Why(tooltip, info.concentrate
             and "The mix of material qualities earning the most per concentration point. Open the plan to see it and the others compared."
             or "The mix of material qualities that reaches this tier for the least gold. Open the plan to see it and the others compared.")
@@ -867,12 +870,16 @@ local function CraftTooltip(tooltip, item)
         end
         local worst = not addon.isForever and addon:WithCharacter(item.charKey, addon.GetWorstCaseCost, addon, recipe, info)
         if worst then
-            Line(tooltip, "Worst case (no procs)", Money(worst))
+            -- With Ctrl: Cost and Break-even are the costs to act on
+            -- (declutter S3, user 2026-12-26)
+            addon:ExplainDouble(tooltip, "Worst case (no procs)", Money(worst),
+                LABEL[1], LABEL[2], LABEL[3], VALUE[1], VALUE[2], VALUE[3])
             Why(tooltip, "The most the item can cost you: no multicraft, resourcefulness or finishing reagents.")
         end
     end
     local yours = item.itemID and addon:GetCraftedCost(item.itemID)
-    Line(tooltip, "Your latest crafts cost you", yours and Money(yours) or "not crafted yet")
+    -- Indented under the cost, shorter (user, 2026-12-26)
+    Line(tooltip, "    Your latest crafts cost", yours and Money(yours) or "not crafted yet")
     if yours then
         Why(tooltip, "What the ones you've made and still hold actually cost, from Goldsmith's record of your crafts. Profit on their sale uses this.")
     end
@@ -897,6 +904,12 @@ local function CraftTooltip(tooltip, item)
         addon:AddPriceNote(tooltip, info.priceNote)
         if info.unconfirmed then Note(tooltip, addon:UnconfirmedPriceText(info), "warning") end
         Why(tooltip, "The lowest listing, or the usual price when the lowest is far below it (a stray cheap listing) or far above what sells (a shelf price). A ~ before the price means it was adjusted.")
+        -- Usually next to the price, before the profit (user, 2026-12-26)
+        local diff, usual, usualFrom = VsUsual(item)
+        if diff then
+            Line(tooltip, "Usually", string.format("%s (%s now)", Money(usual), Percent(diff)), diff >= 0.25 and "warning" or nil)
+            Why(tooltip, "From " .. usualFrom .. ". Well above usual, the profit may not last.")
+        end
         Line(tooltip, "Profit each", string.format("%s%s", Signed(info.profit),
             info.margin and (" (" .. Roi(info.margin) .. " ROI)") or ""), addon:MoneyColor(info.profit))
         Why(tooltip, "AH price after the 5% cut, minus the cost. ROI is that profit as a share of the cost: 100% doubles your gold.")
@@ -941,6 +954,15 @@ local function CraftTooltip(tooltip, item)
             addon:SaleRateColor(info.saleRate))
         Why(tooltip, "TSM: the share of TSM players' auctions that sell. A low rate means listings often sit.")
     end
+    local make, makeWhy, batch = MakeCount(item)
+    if make and make > 0 then
+        Line(tooltip, "Make", string.format("%d (%s)", make, Signed(batch)))
+        Why(tooltip, "How many, as Do this next would: " .. makeWhy .. ".")
+    elseif make then
+        Line(tooltip, "Make", "none yet", "muted")
+        Why(tooltip, "Do this next waits: " .. makeWhy .. ".")
+    end
+    -- You have under Make (user, 2026-12-26)
     local where = {}
     local have = HaveCount(item, where)
     if have > 0 then
@@ -954,24 +976,7 @@ local function CraftTooltip(tooltip, item)
         Why(tooltip, item.salvage and ("Of what's salvaged, on all your characters" .. addon:AndWarband() .. ", with your AH listings.")
             or ("On all your characters" .. addon:AndWarband() .. ", with your AH listings. Listings are read each time you open the AH."))
     end
-    local make, makeWhy, batch = MakeCount(item)
-    if make and make > 0 then
-        Line(tooltip, "Make", string.format("%d (%s)", make, Signed(batch)))
-        Why(tooltip, "How many, as Do this next would: " .. makeWhy .. ".")
-    elseif make then
-        Line(tooltip, "Make", "none yet", "muted")
-        Why(tooltip, "Do this next waits: " .. makeWhy .. ".")
-    end
-    local diff, usual, usualFrom = VsUsual(item)
-    if diff then
-        Line(tooltip, "Usually", string.format("%s (%s now)", Money(usual), Percent(diff)), diff >= 0.25 and "warning" or nil)
-        Why(tooltip, "From " .. usualFrom .. ". Well above usual, the profit may not last.")
-    end
-    local listed, listedFrom = ListedCount(item)
-    if listed then
-        Line(tooltip, "Listed", Count(listed))
-        Why(tooltip, "On the AH, from " .. listedFrom .. ". Many listed: more sellers ahead of you.")
-    end
+    -- Listed is the Listed column's, not the hover's (user, 2026-12-26)
 
     if info.concentrate then
         tooltip:AddLine(" ")
@@ -2430,7 +2435,8 @@ local function CreatePlanScreen(parent)
             tooltip:AddLine("Already queued like this. Change the number to update it. A mix you click goes to the queue right away.", 0.8, 0.8, 0.8, true)
             return
         end
-        tooltip:AddLine(string.format("Queue this craft for %s: shop for everything in the queue at once, then craft it all from the Queue tab or the button on the profession window.",
+        -- Short and shown, no Ctrl (user, 2026-12-26)
+        tooltip:AddLine(string.format("Queue it for %s. Buy next shops for the whole queue; craft from the Queue tab or the profession window.",
             CharName(p.charKey)), 0.8, 0.8, 0.8, true)
         if screen.queued then
             tooltip:AddLine(string.format("Already queued: %d (%d made so far). Clicking sets it to the number above.",
@@ -2508,7 +2514,7 @@ local function CreatePlanScreen(parent)
     screen.useConc:SetPoint("TOPRIGHT", 0, -44)
     UI.SetTooltip(screen.useConc, function(tooltip)
         tooltip:AddLine("Use concentration", 1, 1, 1)
-        addon:Explain(tooltip, "Plan this tier with concentration, using the mix of material qualities that earns the most. Some tiers can only be reached with it.", 0.6, 0.6, 0.6, true)
+        tooltip:AddLine("Plan this tier with concentration, using the mix of material qualities that earns the most. Some tiers can only be reached with it.", 0.6, 0.6, 0.6, true)
     end)
 
     screen.list = UI.List(screen, {
@@ -2551,14 +2557,21 @@ local function CreatePlanScreen(parent)
     end)
     mixes.bar:SetScript("OnEnter", function() mixes:SetBackdropBorderColor(addon:Color("gold")) end)
     mixes.bar:SetScript("OnLeave", function() mixes:SetBackdropBorderColor(addon:Color("border")) end)
+    -- Just Compare: the heading and the "Picked: ..." line went to its
+    -- hover, the why layer (declutter S10, user 2026-12-26). mixes.picked
+    -- stays as the hover's text, never shown on the bar.
     mixes.title = UI.Text(mixes.bar, "label", "muted")
-    mixes.title:SetPoint("LEFT", 16, 0)
-    mixes.title:SetText("WHY THIS MIX OF MATERIAL QUALITIES")
+    mixes.title:Hide()
     mixes.toggle = UI.Text(mixes.bar, "small", "hint", "RIGHT")
     mixes.toggle:SetPoint("RIGHT", -16, 0)
     mixes.picked = UI.Text(mixes.bar, "small", "text")
-    mixes.picked:SetPoint("LEFT", mixes.title, "RIGHT", 14, 0)
-    mixes.picked:SetPoint("RIGHT", mixes.toggle, "LEFT", -14, 0)
+    mixes.picked:Hide()
+    UI.SetTooltip(mixes.bar, function(tooltip)
+        tooltip:AddLine("Mix of material qualities", 1, 1, 1)
+        local picked = mixes.picked:GetText()
+        if picked and picked ~= "" then tooltip:AddLine(picked, 0.8, 0.8, 0.8, true) end
+        tooltip:AddLine(ui.planMixOpen and "Click to hide the comparison." or "Click to compare it with the others.", 0.6, 0.6, 0.6, true)
+    end, "ANCHOR_TOP")
     -- The comparison, shown when open
     mixes.body = CreateFrame("Frame", nil, mixes)
     mixes.body:SetPoint("TOPLEFT", 0, -MIX_BAR_HEIGHT + 6)
@@ -2793,7 +2806,7 @@ local function CreatePlanScreen(parent)
         mixes.toggle:SetText(open and "Hide" or "Compare")
         -- Closed, the bar's only summary; open, the gold row and the line
         -- above it say the same (user, 2026-10-29)
-        mixes.picked:SetShown(not open)
+        mixes.picked:Hide()
 
         -- Rows are at AH prices, so they compare the same whichever is
         -- picked; what you hold at your cost (offset) is only in the
@@ -2887,6 +2900,14 @@ local function CreatePlanScreen(parent)
         f.note:SetWidth(third - 24)
         f.note:SetWordWrap(true)
         f.note:SetMaxLines(2)
+        -- A hover over the figure for its detail (f.tip; nothing when nil):
+        -- what's in plain sight stays the number to act on (declutter S6,
+        -- S7, user 2026-12-26)
+        f.hover = CreateFrame("Frame", nil, summary)
+        f.hover:SetPoint("TOPLEFT", f.label, "TOPLEFT", -4, 4)
+        f.hover:SetSize(third - 16, 60)
+        f.hover:EnableMouse(true)
+        UI.SetTooltip(f.hover, function(tooltip) if f.tip then f.tip(tooltip) end end, "ANCHOR_TOP")
         return f
     end
     screen.cost, screen.sells, screen.profit = Figure(1), Figure(2), Figure(3)
@@ -2931,7 +2952,7 @@ local function CreatePlanScreen(parent)
             addon:AuctionatorPitch(tooltip)
             return
         end
-        tooltip:AddLine("Makes a shopping list of what to buy. Items come off it as you buy them, and it's deleted once everything's bought.",
+        addon:Explain(tooltip, "Makes a shopping list of what to buy. Items come off it as you buy them, and it's deleted once everything's bought.",
             0.8, 0.8, 0.8, true)
         local w = screen.warnings
         if not w then return end
@@ -3263,14 +3284,22 @@ local function CreatePlanScreen(parent)
                 name = "Finishing reagent", need = 0, have = 0, toGet = 0 })
         end
         screen.list:SetItems(nodes)
-        screen.crafts:SetFormattedText("about %.1f made", plan.expectedOutput)
+        -- "about 2.0 made" only when it differs from the crafts: Forever has
+        -- no multicraft, so it always said the same (declutter S9, user
+        -- 2026-12-26)
+        local madeDiffers = math.abs((plan.expectedOutput or plan.crafts) - plan.crafts) >= 0.05
+        screen.crafts:SetText(madeDiffers and string.format("about %.1f made", plan.expectedOutput) or "")
+        local function AddToCrafts(sep, text)
+            local before = screen.crafts:GetText() or ""
+            screen.crafts:SetText(before == "" and text or (before .. sep .. text))
+        end
         if concLimit and concLimit.crafts > 0 then
             -- The box shows what will be crafted (AskedCrafts)
             local asked = screen:AskedCrafts()
             screen.askedCrafts = asked
             screen.qty:SetText(tostring(plan.crafts))
-            screen.crafts:SetText(screen.crafts:GetText() .. addon:Colorize(string.format(
-                "  (%d asked: concentration covers %d now)", asked, plan.crafts), "warning"))
+            AddToCrafts("  ", addon:Colorize(string.format(
+                "(%d asked: concentration covers %d now)", asked, plan.crafts), "warning"))
         elseif screen.askedCrafts then
             -- Back to the number asked for: concentration came back, or
             -- there's none at all now (the note below says so)
@@ -3281,8 +3310,8 @@ local function CreatePlanScreen(parent)
             -- Short: "2 gold mix" for "2 gold Refulgent Copper Ingot"
             local d = leftover.mix.description or "another mix"
             local short = d:match("^(%d+ gold)") and (d:match("^(%d+ gold)") .. " mix") or d
-            screen.crafts:SetText(screen.crafts:GetText() .. addon:Colorize(string.format(
-                "  ·  %d conc left: 1 more with the %s", leftover.left, short), "muted"))
+            AddToCrafts("  ·  ", addon:Colorize(string.format(
+                "%d conc left: 1 more with the %s", leftover.left, short), "muted"))
         end
         if concLimit and concLimit.crafts == 0 then
             -- The best-ranked mix that fits, as the mix table ranks them
@@ -3370,11 +3399,17 @@ local function CreatePlanScreen(parent)
         elseif plan.choiceExtra and plan.choiceExtra > 0.5 then
             costNote = costNote .. ". Your choices add " .. Money(plan.choiceExtra) .. "."
         end
-        -- Its own line, last: it wrapped mid-phrase (user, 2026-10-28)
-        if ingenuityNote then costNote = costNote .. "\nIngenuity: " .. ingenuityNote end
+        -- Ingenuity in the cost's hover: only a chance, never in the cost
+        -- (declutter S7, user 2026-12-26)
+        screen.cost.tip = ingenuityNote and function(tooltip)
+            tooltip:AddLine("Ingenuity", 1, 1, 1)
+            tooltip:AddLine((ingenuityNote:gsub("^%l", string.upper)) .. ".", 0.8, 0.8, 0.8, true)
+            tooltip:AddLine("A chance only: the cost counts every craft at its full concentration.", 0.6, 0.6, 0.6, true)
+        end or nil
         screen.cost.note:SetText(costNote)
         screen.cost.note:SetTextColor(addon:Color(plan.complete and "muted" or "warning"))
 
+        screen.profit.tip = nil
         if order then
             screen.sells.value:SetText(Money(plan.revenue))
             screen.sells.value:SetTextColor(addon:Color("text"))
@@ -3397,13 +3432,20 @@ local function CreatePlanScreen(parent)
             -- to-do's number (today's prices) and why, in plain sight
             -- (HeldGap, Planner.lua). A gold or more, as the queue's star:
             -- a starred feast opened a plan that said nothing (2026-10-26)
+            -- Shown: the profit on what yours cost, with a *, and the ROI;
+            -- today's prices and why in its hover, as the Queue's * (declutter
+            -- S6, user 2026-12-26)
             local gap, gapItem = addon:HeldGap(plan, true)
             if gap then
                 local today = plan.profit + gap
-                screen.profit.note:SetText(string.format("%s%s at today's prices\n%s",
-                    plan.margin and (Roi(plan.margin) .. " ROI · ") or "",
-                    addon:Colorize(Signed(today), addon:MoneyColor(today)), addon:HeldGapText(gap, gapItem)))
-                screen.profit.note:SetTextColor(addon:Color("text"))
+                screen.profit.value:SetText(Signed(plan.profit) .. "*")
+                screen.profit.tip = function(tooltip)
+                    tooltip:AddLine("Profit", 1, 1, 1)
+                    local r, g, b = addon:Color(addon:MoneyColor(today))
+                    tooltip:AddDoubleLine("At today's prices", Signed(today), 0.8, 0.8, 0.8, r, g, b)
+                    tooltip:AddLine("* " .. addon:HeldGapText(gap, gapItem), 0.8, 0.8, 0.8, true)
+                    tooltip:AddLine("The profit shown counts what the materials you hold cost you. The to-do counts today's prices.", 0.6, 0.6, 0.6, true)
+                end
             end
             -- Profit counts what you hold at what you paid (Planner.lua);
             -- when selling those materials today would make clearly more
@@ -3482,7 +3524,7 @@ local function CreatePlanScreen(parent)
             if entry.short then short = true end
         end
         local spendText = #plan.buyAH == 0 and "Nothing to buy on the AH"
-            or string.format("AH: %d item%s, about %s",
+            or string.format("Buy on the AH: %d item%s, about %s",
             #plan.buyAH, #plan.buyAH == 1 and "" or "s", Money(spend))
         if live > 0 then spendText = spendText .. string.format(" (%d priced from live listings)", live) end
         if short then spendText = spendText .. ". Not enough listed for all of it." end
@@ -3661,7 +3703,7 @@ local function CreateSalvageScreen(parent)
             tooltip:AddLine("Already queued like this. Change the number to update it.", 0.8, 0.8, 0.8, true)
             return
         end
-        tooltip:AddLine(string.format("Queue this batch for %s: shop for everything in the queue at once, then work through it from the Queue tab or the button on the profession window.",
+        tooltip:AddLine(string.format("Queue this batch for %s. Buy next shops for the whole queue; work through it from the Queue tab or the profession window.",
             CharName(t.charKey)), 0.8, 0.8, 0.8, true)
         if screen.queued then
             tooltip:AddLine(string.format("Already queued: %d (%d done so far). Clicking sets it to the number above.",
@@ -3749,7 +3791,7 @@ local function CreateSalvageScreen(parent)
             addon:AuctionatorPitch(tooltip)
             return
         end
-        tooltip:AddLine("Makes a shopping list of what to buy. Items come off it as you buy them, and it's deleted once everything's bought.",
+        addon:Explain(tooltip, "Makes a shopping list of what to buy. Items come off it as you buy them, and it's deleted once everything's bought.",
             0.8, 0.8, 0.8, true)
     end, "ANCHOR_TOP")
 
@@ -3893,7 +3935,7 @@ local function CreateSalvageScreen(parent)
         if plan.profit then
             screen.profit.value:SetText(Signed(plan.profit))
             screen.profit.value:SetTextColor(addon:Color(addon:MoneyColor(plan.profit)))
-            screen.profit.note:SetText(plan.cost > 0 and string.format("%.0f%% ROI, selling what comes out", plan.profit / plan.cost * 100) or "")
+            screen.profit.note:SetText(plan.cost > 0 and Roi(plan.profit / plan.cost * 100) .. " ROI, selling what comes out" or "")
         else
             screen.profit.value:SetText("-")
             screen.profit.value:SetTextColor(addon:Color("dim"))
@@ -4195,6 +4237,14 @@ local function ShowLabel(value)
     return "All crafts"
 end
 
+-- A checkbox's label changed in place (Show ignored's count), keeping the
+-- box and label clickable as one
+local function SetCheckLabel(check, text)
+    local before = check.label:GetStringWidth()
+    check.label:SetText(text)
+    check:SetWidth(check:GetWidth() - before + check.label:GetStringWidth())
+end
+
 local function Create(parent)
     local ui = GoldsmithDB.ui2
     view = { focus = nil }
@@ -4205,52 +4255,50 @@ local function Create(parent)
 
     -- Show: all crafts, recommended ones (profitable and they sell: what Do
     -- this next would suggest), or recipes not learned yet. ui.craftsShow
-    -- (see CraftsShow).
-    view.show = UI.Dropdown(list, 220, function(root)
-        root:CreateTitle("Show")
-        for _, choice in ipairs(SHOW_CHOICES) do
-            root:CreateRadio(choice.label, function() return CraftsShow() == choice.value end, function()
-                ui.craftsShow = choice.value
-                ui.profitableOnly = nil
-                addon.RefreshWindow()
-            end)
-        end
-        -- Gear (armor, weapons, profession tools): often clutter, so it can
-        -- be hidden (ui.craftsGear = nil / "hide"). Gear only was dropped
-        -- (user, 2026-10-10: high-end gear money is soulbound, made through
-        -- crafting orders for the tip, not sold on the AH)
-        root:CreateDivider()
-        root:CreateTitle("Gear")
-        for _, choice in ipairs({ { nil, "All items" }, { "hide", "Hide gear" } }) do
-            root:CreateRadio(choice[2], function() return ui.craftsGear == choice[1] end, function()
-                ui.craftsGear = choice[1]
-                addon.RefreshWindow()
-            end)
-        end
-        -- Forever: only crafts that still give a skill point (orange,
-        -- yellow or green for the character making it; user, 2026-11-18)
-        if addon.isForever then
-            root:CreateDivider()
-            root:CreateCheckbox("Has skill up", function() return ui.craftsSkillUp == true end, function()
-                ui.craftsSkillUp = (not ui.craftsSkillUp) or nil
-                addon.RefreshWindow()
-            end)
-        end
-        -- Ignored items (right-click a craft) are hidden unless this is on
-        root:CreateDivider()
-        root:CreateCheckbox(string.format("Show ignored (%d)", #addon:GetIgnoredItems()),
-            function() return ui.craftsShowIgnored == true end,
-            function()
-                ui.craftsShowIgnored = (not ui.craftsShowIgnored) or nil
-                addon.RefreshWindow()
-            end)
-    end)
+    -- (see CraftsShow). One button each, all in view (was a menu).
+    view.showChips = {}
+    for i, choice in ipairs(SHOW_CHOICES) do
+        local chip = UI.Chip(list, choice.label, function()
+            ui.craftsShow = choice.value
+            ui.profitableOnly = nil
+            addon.RefreshWindow()
+        end)
+        chip.value = choice.value
+        view.showChips[i] = chip
+    end
 
+    -- The second row: checkboxes
+    view.filters = {}
     -- Only what the character you're on can make, with their own stats
     view.onlyMine = UI.Checkbox(list, "Only " .. (addon.char.name or "me"), function(checked)
         ui.craftsOnlyMine = checked or nil
         addon.RefreshWindow()
     end)
+    table.insert(view.filters, view.onlyMine)
+    -- Gear (armor, weapons, profession tools): often clutter, so it can
+    -- be hidden (ui.craftsGear = nil / "hide"). Gear only was dropped
+    -- (user, 2026-10-10: high-end gear money is soulbound, made through
+    -- crafting orders for the tip, not sold on the AH)
+    view.hideGear = UI.Checkbox(list, "Hide gear", function(checked)
+        ui.craftsGear = checked and "hide" or nil
+        addon.RefreshWindow()
+    end)
+    table.insert(view.filters, view.hideGear)
+    -- Forever: only crafts that still give a skill point (orange,
+    -- yellow or green for the character making it; user, 2026-11-18)
+    if addon.isForever then
+        view.skillUp = UI.Checkbox(list, "Has skill up", function(checked)
+            ui.craftsSkillUp = checked or nil
+            addon.RefreshWindow()
+        end)
+        table.insert(view.filters, view.skillUp)
+    end
+    -- Ignored items (right-click a craft) are hidden unless this is on
+    view.showIgnored = UI.Checkbox(list, "Show ignored (0)", function(checked)
+        ui.craftsShowIgnored = checked or nil
+        addon.RefreshWindow()
+    end)
+    table.insert(view.filters, view.showIgnored)
 
     -- Search by craft or salvage name. Ignores the expansion and Show
     -- only filters, so whatever you type for is found. Waits for a pause in
@@ -4268,10 +4316,16 @@ local function Create(parent)
     -- Far left, before the filters (the focus chip takes its place while
     -- it's hidden). The expansion filter is in the window's header.
     view.searchBox:SetPoint("TOPLEFT", 0, 0)
-    -- Then Show and Only <name> to its right (anchored here: the search box
-    -- has to exist first)
-    view.show:SetPoint("LEFT", view.searchBox, "RIGHT", 16, 0)
-    view.onlyMine:SetPoint("LEFT", view.show, "RIGHT", 16, 0)
+    -- Then the Show buttons to its right (anchored here: the search box
+    -- has to exist first), and the checkboxes on the row below
+    for i, chip in ipairs(view.showChips) do
+        if i == 1 then chip:SetPoint("LEFT", view.searchBox, "RIGHT", 16, 0)
+        else chip:SetPoint("LEFT", view.showChips[i - 1], "RIGHT", 6, 0) end
+    end
+    for i, check in ipairs(view.filters) do
+        if i == 1 then check:SetPoint("TOPLEFT", 0, FILTER_ROW_TOP)
+        else check:SetPoint("LEFT", view.filters[i - 1], "RIGHT", 18, 0) end
+    end
 
     -- "Showing: Best crafts right now (5)  x" after following a link from
     -- the Overview; click to show everything again
@@ -4298,7 +4352,9 @@ local function Create(parent)
         ui.craftsConcentration = on or nil
         addon.RefreshWindow()
     end)
-    view.concSwitch:SetPoint("TOPRIGHT", 0, 0)
+    -- After the checkboxes: the search row's right end has the Filtered
+    -- chip (user, 2026-12-25)
+    view.concSwitch:SetPoint("LEFT", view.filters[#view.filters], "RIGHT", 18, 0)
     if addon.isForever then view.concSwitch:SetAlpha(0); view.concSwitch:EnableMouse(false) end
 
     -- Hover explanations for the two options (hooked, so the widgets keep
@@ -4312,29 +4368,49 @@ local function Create(parent)
         Why(tooltip, "The bar at the bottom shows your concentration on all characters and the best way to spend it.")
         Why(tooltip, "Better materials cost more but need less concentration, so the same concentration makes more crafts. Goldsmith picks the mix that earns the most.", "gold")
     end)
-    Explain(view.show, function(tooltip)
-        -- One short line per choice; the detail is in each craft's hover
-        tooltip:AddLine("Show", 1, 1, 1)
-        local minROI = addon:Setting("minROI")
-        Line(tooltip, "Recommended", "profitable, and it sells")
-        Line(tooltip, "Not learned yet", "recipes to go learn, and what they'd make")
-        Line(tooltip, "All crafts", "everything you can make")
-        Line(tooltip, "Show ignored", "adds your ignored crafts")
-        tooltip:AddLine(" ")
-        Why(tooltip, "Recommended is what Do this next suggests. Pick older expansions at the top to judge their crafts on sales too. Hover a greyed-out craft for why it isn't recommended.")
+    -- The filters' hovers are a line or two: shown as they are, no Ctrl
+    -- (user, 2026-12-26: "mind well have no control there and just show it
+    -- because its short")
+    local function Say(tooltip, text)
+        tooltip:AddLine(text, 0.8, 0.8, 0.8, true)
+    end
+    -- One short line each; the detail is in each craft's hover
+    local SHOW_HELP = {
+        all = { "Everything you can make." },
+        recommended = { "Profitable, and it sells: what Do this next suggests.",
+            (addon.isForever and "" or "Pick older expansions at the top to judge their crafts on sales too. ")
+                .. "Hover a greyed-out craft for why it isn't recommended." },
+        unlearned = { "Recipes to go learn, and what they'd make." },
+    }
+    for _, chip in ipairs(view.showChips) do
+        Explain(chip, function(tooltip)
+            tooltip:AddLine(chip.label:GetText(), 1, 1, 1)
+            for _, text in ipairs(SHOW_HELP[chip.value]) do Say(tooltip, text) end
+        end)
+    end
+    Explain(view.hideGear, function(tooltip)
+        tooltip:AddLine("Hide gear", 1, 1, 1)
+        Say(tooltip, "Leaves out armor, weapons and profession tools.")
     end)
-    Explain(view.searchBox, function(tooltip)
-        tooltip:AddLine("Find a craft", 1, 1, 1)
-        Why(tooltip, "Two letters or more. Matches crafts by name and salvage by what goes in or comes out, in every expansion, profitable or not. \"cooldown\" lists every recipe with a cooldown.")
-        Why(tooltip, "Only " .. (addon.char.name or "me") .. " and the profession picked at the top still apply. Escape clears it.")
+    if view.skillUp then
+        Explain(view.skillUp, function(tooltip)
+            tooltip:AddLine("Has skill up", 1, 1, 1)
+            Say(tooltip, "Only crafts that still give a skill point to the character making them.")
+        end)
+    end
+    Explain(view.showIgnored, function(tooltip)
+        tooltip:AddLine("Show ignored", 1, 1, 1)
+        Say(tooltip, "Adds the crafts you ignored. Right-click a craft to ignore it or stop.")
     end)
+    -- No hover on the search box: it's hovered on the way to every search,
+    -- and the box says what it is. "cooldown" is in Help mode (user,
+    -- 2026-12-26)
     Explain(view.onlyMine, function(tooltip)
         tooltip:AddLine(view.onlyMine.label and view.onlyMine.label:GetText() or "Only this character", 1, 1, 1)
-        Why(tooltip, "Only crafts this character knows, costed with their stats, even where another character makes it better.")
-        Why(tooltip, "Untick to see every character's crafts, each made by whoever makes it best.")
+        Say(tooltip, "Only crafts this character knows, costed with their stats, even where another character makes it better.")
+        Say(tooltip, "Untick to see every character's crafts, each made by whoever makes it best.")
     end)
     view.count = UI.Text(list, "label", "dim", "RIGHT")
-    view.count:SetPoint("RIGHT", view.concSwitch, "LEFT", -12, 0)
 
     view.list = UI.List(list, {
         rowHeight = ROW_HEIGHT,
@@ -4380,9 +4456,15 @@ local function Create(parent)
     })
     view.list:SetPoint("TOPLEFT", 0, -(TOP_HEIGHT + 12))
     view.list:SetPoint("BOTTOMRIGHT", 0, FOOTER_HEIGHT)
+    -- The count on the checkbox row, right-aligned over the last column
+    -- (user, 2026-12-25)
+    view.count:SetPoint("RIGHT", view.list.header, "TOPRIGHT", -6,
+        TOP_HEIGHT + 12 + FILTER_ROW_TOP - 12)
 
     view.footnote = UI.Text(list, "small", "dim")
-    view.footnote:SetPoint("BOTTOMLEFT", 2, 14)
+    -- Clear of the World of Warcraft look's carved corner (user,
+    -- 2026-12-25), 30 in (35 left a gap, user)
+    view.footnote:SetPoint("BOTTOMLEFT", addon.theme and addon.theme.game and 30 or 2, 14)
     view.budget = CreateBudget(list)
     view.budget:SetPoint("BOTTOMLEFT", 0, 0)
     view.budget:SetPoint("BOTTOMRIGHT", 0, 0)
@@ -4510,16 +4592,20 @@ local function Refresh(v, state)
     -- Never in Forever, whatever was saved (its switch is hidden)
     local concOn = ui.craftsConcentration == true and not addon.isForever
     v.concSwitch:SetOn(concOn)
-    v.show:SetLabel("Show: " .. ShowLabel(CraftsShow())
-        .. (ui.craftsGear == "hide" and ", no gear" or ""))
+    local current = CraftsShow()
+    for _, chip in ipairs(v.showChips) do chip:SetSelected(chip.value == current) end
     v.onlyMine:SetChecked(ui.craftsOnlyMine == true)
+    v.hideGear:SetChecked(ui.craftsGear == "hide")
+    if v.skillUp then v.skillUp:SetChecked(ui.craftsSkillUp == true) end
+    v.showIgnored:SetChecked(ui.craftsShowIgnored == true)
+    SetCheckLabel(v.showIgnored, string.format("Show ignored (%d)", #addon:GetIgnoredItems()))
 
     -- Following a link from the Overview shows just those crafts, whatever
     -- the filters say
     local focus = v.focus
     openedFocus = focus
-    v.show:SetShown(not focus)
-    v.onlyMine:SetShown(not focus)
+    for _, chip in ipairs(v.showChips) do chip:SetShown(not focus) end
+    for _, check in ipairs(v.filters) do check:SetShown(not focus) end
     v.searchBox:SetShown(not focus)
     local needle = not focus and v.search:lower():match("^%s*(.-)%s*$") or ""
     -- One letter matches nearly everything, so a search starts at two
@@ -4691,8 +4777,9 @@ local function Refresh(v, state)
         v.list:SetEmptyText("Nothing to recommend. Set Show to All crafts to see everything.")
     else
         v.list:SetEmptyText(ui.craftsOnlyMine
-            and "No crafts match. This character may not know these recipes: untick Only " .. (addon.char.name or "me") .. ", pick All expansions at the top, or set Show to All crafts."
-            or "No crafts match. Set Show to All crafts, or pick All expansions or All professions at the top.")
+            and "No crafts match. This character may not know these recipes: untick Only " .. (addon.char.name or "me") .. (addon.isForever and "" or ", pick All expansions at the top") .. ", or set Show to All crafts."
+            or (addon.isForever and "No crafts match. Set Show to All crafts, or pick All professions at the top."
+                or "No crafts match. Set Show to All crafts, or pick All expansions or All professions at the top."))
     end
     v.list:SetItems(items)
     v.count:SetText(string.format("%d craft%s", #items, #items == 1 and "" or "s"))
@@ -4789,7 +4876,10 @@ local function Leave(v)
 end
 
 addon:RegisterView("crafts", { create = Create, refresh = Refresh, reset = Reset, leave = Leave,
-    filters = Filters, legend = Legend, ownLoading = true })
+    filters = Filters, legend = Legend, ownLoading = true,
+    -- The Filtered chip on the search row, while the list shows
+    -- The list's search row; none on a plan, where the filters don't apply
+    filterChipSpot = function(v) return v.listScreen:IsShown() and v.listScreen or false end })
 
 -- Keep the planner's Craft button current while it's showing: the
 -- profession opening or closing, bags changing as you craft or buy,

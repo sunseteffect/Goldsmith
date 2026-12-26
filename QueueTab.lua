@@ -24,7 +24,9 @@ local COLUMNS = {
     -- Kept to what they show, so long names fit (user, 2026-10-23: "Sun-
     -- Blessed Blacksmith's T..."); the item takes the rest
     { key = "make", label = "Make", width = 44, justify = "RIGHT" },
-    { key = "crafts", label = "Crafts", width = 48, justify = "RIGHT" },
+    -- Starts hidden: the same as Make unless a craft makes more than one
+    -- (declutter S11, user 2026-12-26); the hover says it when it differs
+    { key = "crafts", label = "Crafts", width = 48, justify = "RIGHT", hidden = true },
     -- Centered between Crafts and the cost's figures (user, 2026-10-23):
     -- the gap before it makes up for the space at the left of the
     -- right-aligned costs
@@ -187,7 +189,7 @@ local function FillRow(row, item)
     end
     local sells = plan and not plan.stock and plan.revenue
     if sells and plan.profit and (plan.cost or 0) > 0 then
-        c.roi:SetText(string.format("%d%%", math.floor(plan.profit / plan.cost * 100 + 0.5)))
+        c.roi:SetText(addon:RoiText(plan.profit / plan.cost * 100))
         c.roi:SetTextColor(addon:Color("muted"))
     else
         Dash(c.roi)
@@ -236,9 +238,13 @@ local function RowTooltip(tooltip, item)
     local made = item.entry.made or 0
     tooltip:AddDoubleLine("To make", made > 0 and string.format("%d more (%d of %d made)", item.remaining, made,
         item.entry.quantity) or tostring(item.remaining), 0.8, 0.8, 0.8, 1, 1, 1)
-    if plan then
+    -- Crafts only when it says something To make doesn't: more or fewer
+    -- crafts, or multicraft making extra (declutter S13, user 2026-12-26)
+    if plan and (plan.crafts ~= item.remaining or math.abs((plan.expectedOutput or plan.crafts) - plan.crafts) >= 0.05) then
         tooltip:AddDoubleLine("Crafts", string.format("%d, about %.1f made", plan.crafts, plan.expectedOutput),
             0.8, 0.8, 0.8, 1, 1, 1)
+    end
+    if plan then
         -- A set mix (a split's other mix): the list only has room for icons
         if item.entry.mix then
             tooltip:AddDoubleLine("Mix", item.entry.mix, 0.8, 0.8, 0.8, 0.91, 0.76, 0.35)
@@ -341,7 +347,7 @@ local function Create(parent)
         root:CreateTitle("Show the queue of")
         for _, key in ipairs(addon:GetQueuedCharacters()) do
             local n = #addon:GetQueue(key)
-            root:CreateRadio(string.format("%s (%d)", CharName(key), n),
+            root:CreateRadio(string.format("%s (%d)", addon:ClassColoredChar(key, CharName(key)), n),
                 function() return (view.charKey or addon.charKey) == key end,
                 function()
                     view.charKey = key ~= addon.charKey and key or nil
@@ -595,7 +601,7 @@ local function Refresh(v)
     v.next = q.mine and addon:QueueNextRow(q) or nil
 
     v.title:SetText(string.format("%s's queue", CharName(key)))
-    v.who:SetLabel(CharName(key))
+    v.who:SetLabel(addon:ClassColoredChar(key, CharName(key)))
     v.who:SetShown(#addon:GetQueuedCharacters() > 1 or v.charKey ~= nil)
     v.clear:SetEnabled(#q.rows > 0)
     v.clear:SetAlpha(#q.rows > 0 and 1 or 0.5)
@@ -657,7 +663,7 @@ local function Refresh(v)
     v.profit.value:SetText(noTotals and "-" or Signed(q.profit))
     v.profit.value:SetTextColor(addon:Color(noTotals and "dim" or addon:MoneyColor(q.profit)))
     local roi = not noTotals and (q.cost or 0) > 0 and q.profit / q.cost * 100
-    v.profit.roi:SetText(roi and string.format("%d%% ROI", math.floor(roi + 0.5)) or "")
+    v.profit.roi:SetText(roi and (addon:RoiText(roi) .. " ROI") or "")
     -- The to-do counts today's prices; the queue, what you paid. When what
     -- you hold makes them clearly differ, say by how much and why.
     local plans = {}
@@ -690,7 +696,7 @@ local function Refresh(v)
             if entry.short then short = true end
         end
         local text = #q.buyAH == 0 and "Nothing to buy on the AH"
-            or string.format("AH: %d item%s, about %s", #q.buyAH, #q.buyAH == 1 and "" or "s",
+            or string.format("Buy on the AH: %d item%s, about %s", #q.buyAH, #q.buyAH == 1 and "" or "s",
                 Money(q.spend))
         if live > 0 then text = text .. string.format(" (%d priced from live listings)", live) end
         if short then text = text .. ". Not enough listed for all of it." end
@@ -756,7 +762,6 @@ local function Legend()
     return {
         { "click", ": plan" },
         { "right", ": move or remove" },
-        { "hover", ": details" },
     }
 end
 

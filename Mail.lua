@@ -100,7 +100,7 @@ local function MakeMovable()
     end)
     UI.SetTooltip(panel, function(tooltip)
         tooltip:AddLine("Goldsmith", 1, 1, 1)
-        addon:Explain(tooltip, "Drag to move it. Right-click to put it back.", 0.6, 0.6, 0.6, true)
+        tooltip:AddLine("Drag to move it. Right-click to put it back.", 0.6, 0.6, 0.6, true)
     end)
 end
 

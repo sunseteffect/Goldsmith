@@ -25,7 +25,9 @@ bench.HasNot("Stats: no concentration spent", screens.stats, "Concentration spen
 bench.HasNot("Stats: no patron orders", screens.stats, "Patron orders filled")
 bench.Has("Stats: gathering section", screens.stats, "Gathering")
 bench.HasNot("History: no Orders chip", screens.history, "\nOrders\n")
-bench.Has("Overview: last AH scan tile", screens.overview:upper(), "LAST AH SCAN")
+-- Three tiles: no concentration, and no Last AH scan (the top right says it)
+bench.HasNot("Overview: no last AH scan tile", screens.overview:upper(), "LAST AH SCAN")
+bench.Has("Overview: queue tile", screens.overview:upper(), "QUEUE, ")
 bench.HasNot("Overview: no Goldsmith Data step", screens.overview, "Goldsmith Data")
 bench.HasNot("Stats: no players' orders", screens.stats, "From players' orders")
 

@@ -158,8 +158,8 @@ local function CreatePanel()
     panel.button:HookScript("OnLeave", function(self) self:SetBackdropBorderColor(addon:Color("borderGold")) end)
     UI.SetTooltip(panel.button, function(tooltip)
         tooltip:AddLine("Buy all", 1, 1, 1)
-        addon:Explain(tooltip, "Buys exactly what your queue still needs from this vendor. What's in your bags isn't bought.", 0.8, 0.8, 0.8, true)
-        addon:Explain(tooltip, "The list updates as your bags change, so bought items drop off.", 0.6, 0.6, 0.6, true)
+        tooltip:AddLine("Buys exactly what your queue still needs from this vendor. What's in your bags isn't bought.", 0.8, 0.8, 0.8, true)
+        tooltip:AddLine("The list updates as your bags change, so bought items drop off.", 0.6, 0.6, 0.6, true)
     end, "ANCHOR_BOTTOM")
 end
 

@@ -41,6 +41,7 @@ local COST_LABELS = {
     estimated = "Cost you (estimated)",
     today = "Cost you (today's estimate)",
     reward = "Order counted it at",
+    loot = "Cost you (loot)",
 }
 
 -- Character, Each and ROI start hidden: right-click a column name (user,
@@ -145,7 +146,7 @@ local function FillRow(r, row)
     -- ROI on a sale: its profit against what it cost (the gold less the profit)
     local cost = row.profit and row.gold and row.gold > 0 and row.gold - row.profit
     if cost and cost > 0 then
-        c.roi:SetText(string.format("%d%%", math.floor(row.profit / cost * 100 + 0.5)))
+        c.roi:SetText(addon:RoiText(row.profit / cost * 100))
         c.roi:SetTextColor(addon:Color("muted"))
     else
         c.roi:SetText("-")
@@ -248,6 +249,8 @@ local function Tooltip(tooltip, row)
                 addon:Explain(tooltip, "Sold before Goldsmith saved costs with sales, so this is today's estimate.", 0.6, 0.6, 0.6, true)
             elseif row.costSource == "reward" then
                 addon:Explain(tooltip, "A crafting order's reward. The order's profit already counted it at its AH price then, so this sale's profit is what it sold for over that.", 0.6, 0.6, 0.6, true)
+            elseif row.costSource == "loot" then
+                addon:Explain(tooltip, "No recipe of yours makes it and Goldsmith never saw you buy it, so it counts as loot. Paid for it? Right-click: I paid for this.", 0.6, 0.6, 0.6, true)
             end
         elseif row.kind == "Sale" then
             tooltip:AddLine("No cost known, so this sale isn't in your profit. If it was loot or a reward, right-click and mark it as free.", 0.6, 0.6, 0.6, true)
@@ -331,6 +334,12 @@ local function Menu(row)
             root:CreateCheckbox("Got it for free (loot or reward)",
                 function() return GoldsmithDB.freeItems[row.item] == true end,
                 function() addon:SetFreeItem(row.item, not GoldsmithDB.freeItems[row.item]) end)
+            -- Counted as loot (no purchase seen) or put back from it
+            if row.costSource == "loot" or addon:IsPaidItem(row.item) then
+                root:CreateCheckbox("I paid for this (not loot)",
+                    function() return addon:IsPaidItem(row.item) end,
+                    function() addon:SetPaidItem(row.item, not addon:IsPaidItem(row.item)) end)
+            end
         end
         if row.entry then
             local assign = root:CreateButton("Assign to profession")
@@ -354,7 +363,8 @@ local function Chip(parent, text, onClick) return UI.Chip(parent, text, onClick)
 
 local pending = nil
 
--- Opens History. opts.item shows only that item's entries.
+-- Opens History. opts.item shows only that item's entries; opts.noCost,
+-- only sales with no cost known (from the Profit on sales tile).
 function addon:OpenHistory(opts)
     pending = opts or {}
     addon:ShowTab("history")
@@ -379,11 +389,7 @@ local function Create(parent)
         end)
     end)
     view.searchBox:SetPoint("TOPLEFT", 0, 0)
-    UI.SetTooltip(view.searchBox, function(tooltip)
-        tooltip:AddLine("Find an item", 1, 1, 1)
-        addon:Explain(tooltip, "Two letters or more, anywhere in the item's name. The type, character and the filters at the top still apply. Escape clears it.",
-            0.6, 0.6, 0.6, true)
-    end)
+    -- No hover: hovered on the way to every search (user, 2026-12-26)
 
     view.chips = {}
     local previous
@@ -408,13 +414,23 @@ local function Create(parent)
             addon.RefreshWindow()
         end)
         for _, c in ipairs(addon:GetHistoryCharacters()) do
-            root:CreateRadio(c.name, function() return ui.historyCharacter == c.key end, function()
+            root:CreateRadio(addon:ClassColoredChar(c.key, c.name), function() return ui.historyCharacter == c.key end, function()
                 ui.historyCharacter = c.key
                 addon.RefreshWindow()
             end)
         end
     end)
     view.character:SetPoint("LEFT", previous, "RIGHT", 16, 0)
+
+    -- Dates right of the search (user, 2026-12-25): one day or a range,
+    -- by calendar, typing or the arrows (UI.DateRange). Set, it's used in
+    -- place of the dates at the top, for History only.
+    view.dates = UI.DateRange(parent, function(from, to)
+        ui.historyFrom, ui.historyTo = from, to
+        view.list:ScrollToTop()
+        addon.RefreshWindow()
+    end)
+    view.dates:SetPoint("LEFT", view.searchBox, "RIGHT", 16, 0)
 
     -- "Item: Sienna Ink  x" after following a link from an item page
     view.itemChip = UI.Button(parent, "", 200, 24, function()
@@ -430,7 +446,7 @@ local function Create(parent)
     -- text up to the window's edge (Refresh): at a fixed 200 it ran past
     -- the edge (Reddit feedback, Harandar Celebration, 2026-10-29); long
     -- names end in "..."
-    view.itemChip:SetPoint("LEFT", view.searchBox, "RIGHT", 10, 0)
+    view.itemChip:SetPoint("LEFT", view.dates, "RIGHT", 10, 0)
     view.parent = parent
 
     -- Bottom right, on the footnote's line: by the filters, long totals ran
@@ -475,6 +491,14 @@ local function Refresh(view, state)
     local ui = GoldsmithDB.ui2
     if pending then
         view.item = pending.item
+        view.noCost = pending.noCost or nil
+        -- Every one the tile counted: no other type, character or search
+        if view.noCost then
+            ui.historyKind, ui.historyCharacter = nil, nil
+            ui.historyFrom, ui.historyTo = nil, nil
+            view.search = ""
+            view.searchBox:SetText("")
+        end
         view.list:ScrollToTop()
         pending = nil
     end
@@ -482,13 +506,14 @@ local function Refresh(view, state)
     for _, chip in ipairs(view.chips) do chip:SetSelected(chip.key == ui.historyKind) end
     local characterName = "All characters"
     for _, c in ipairs(addon:GetHistoryCharacters()) do
-        if c.key == ui.historyCharacter then characterName = c.name end
+        if c.key == ui.historyCharacter then characterName = addon:ClassColoredChar(c.key, c.name) end
     end
     view.character:SetLabel(characterName)
+    view.dates:SetRange(ui.historyFrom, ui.historyTo)
     view.itemChip:SetShown(view.item ~= nil)
     if view.item then
         view.itemChip:SetLabel("Item: " .. view.item .. "   x")
-        local room = (view.parent:GetWidth() or 0) - view.searchBox:GetWidth() - 10
+        local room = (view.parent:GetWidth() or 0) - view.searchBox:GetWidth() - view.dates:GetWidth() - 36
         local label = view.itemChip.label
         local want = (label.GetUnboundedStringWidth and label:GetUnboundedStringWidth() or label:GetStringWidth()) + 20
         view.itemChip:SetWidth(math.max(math.min(want, room > 0 and room or want), 80))
@@ -499,18 +524,26 @@ local function Refresh(view, state)
     state.loading:Begin(view.list)
     -- One item's history (from its page) covers every date and profession
     local needle = view.search:lower():match("^%s*(.-)%s*$")
+    -- Dates picked here: from the first day's start to the last day's end
+    local since, untilTime = not view.item and state.since or nil, nil
+    if ui.historyFrom then
+        since = addon:DayStart(ui.historyFrom)
+        untilTime = addon:DayStart(addon:DayAdd(ui.historyTo or ui.historyFrom, 1))
+    end
     local filter = {
-        prof = view.item and "All" or state.profession, since = not view.item and state.since or nil,
+        prof = view.item and "All" or state.profession, since = since, untilTime = untilTime,
         kind = ui.historyKind, character = ui.historyCharacter, item = view.item,
-        search = #needle >= SEARCH_MIN_LETTERS and needle or nil,
+        search = #needle >= SEARCH_MIN_LETTERS and needle or nil, noCost = view.noCost,
     }
     currentFilter = table.concat({ tostring(filter.prof), tostring(filter.since), tostring(filter.kind),
-        tostring(filter.character), tostring(filter.item), addon:ExpansionFilterKey(), tostring(filter.search) }, "|")
+        tostring(filter.character), tostring(filter.item), addon:ExpansionFilterKey(), tostring(filter.search),
+        tostring(filter.noCost), tostring(filter.untilTime) }, "|")
     local rows, totals = addon:GetHistory(filter)
-    view.list:SetEmptyText(#addon.ledger:getAll() == 0
+    view.list:SetEmptyText(view.noCost and "Every sale here has a cost now."
+        or #addon.ledger:getAll() == 0
         and "Nothing recorded yet. Purchases, sales and AH deposits are recorded as you make them."
-        or filter.search and string.format("No item matching \"%s\". Try another type, All characters, or a longer date range or All expansions at the top.", needle)
-        or "Nothing matches. Try another type, All characters, or a longer date range or All expansions at the top.")
+        or filter.search and string.format("No item matching \"%s\". Try another type, All characters, or a longer date range%s.", needle, addon.isForever and "" or " or All expansions at the top")
+        or ("Nothing matches. Try another type, All characters, or a longer date range" .. (addon.isForever and "." or " or All expansions at the top.")))
     -- Deleted ones back in their place, newest first like the list (the
     -- history rows are shared until data changes, so a new list)
     local shown = rows
@@ -558,7 +591,8 @@ local function Refresh(view, state)
             end
         end
     end
-    if view.item then table.insert(notes, "all dates and professions for this item") end
+    if view.item then table.insert(notes, ui.historyFrom and "all professions for this item" or "all dates and professions for this item") end
+    if view.noCost and #rows > 0 then table.insert(notes, "loot or a reward: right-click, Got it for free") end
     view.footnote:SetText(table.concat(notes, "   "))
 end
 
@@ -566,8 +600,9 @@ end
 -- no item) from the top
 local function Reset(view)
     local ui = GoldsmithDB.ui2
-    view.item = nil
+    view.item, view.noCost = nil, nil
     ui.historyKind, ui.historyCharacter = nil, nil
+    ui.historyFrom, ui.historyTo = nil, nil
     view.search = ""
     view.searchBox:SetText("")
     view.searchBox:ClearFocus()
@@ -594,6 +629,13 @@ local function Filters(view)
     if view.item then
         table.insert(list, { label = view.item, clear = function() view.item = nil end })
     end
+    if view.noCost then
+        table.insert(list, { label = "No cost known", clear = function() view.noCost = nil end })
+    end
+    if ui.historyFrom then
+        table.insert(list, { label = addon:DateRangeText(ui.historyFrom, ui.historyTo),
+            clear = function() ui.historyFrom, ui.historyTo = nil, nil end })
+    end
     if #view.search:match("^%s*(.-)%s*$") >= SEARCH_MIN_LETTERS then
         table.insert(list, { label = "\"" .. view.search .. "\"", clear = function()
             view.search = ""
@@ -610,7 +652,6 @@ local function Legend()
         { "right", ": fix it (profession, free, crafting order, delete)" },
     }
     if #deletedRows > 0 then table.insert(parts, { "click", "a deleted one: undo" }) end
-    table.insert(parts, { "hover", ": details" })
     return parts
 end
 

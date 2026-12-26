@@ -36,15 +36,17 @@ bench.Equal("one of them", writ.count, 1)
 bench.Equal("at the AH price", writ.cost, 700)
 local shown = Hover(WRIT, "Journeyman")
 bench.Has("cost to complete", shown, "cost to complete " .. addon:FormatMoney(700) .. " (1 Test Bench Gloves)", true)
-bench.Has("Journeyman: 75 rep", shown, "reward 75 rep (Journeyman), coin pouch", true)
+-- Rep since the 2026-12-08 hotfix: 175, 225, 300 (was 75, 125, 200)
+bench.Has("Journeyman: 175 rep", shown, "reward 175 rep (Journeyman), coin pouch", true)
 bench.Has("with the writ", shown, "with the writ " .. addon:FormatMoney(1700), true)
--- Per point of rep, writ included, pouch average off: (17s - 12s) / 75 = 7c
--- (user, 2026-11-20)
-bench.Has("cost per rep", shown, "cost per rep " .. addon:FormatMoney(7) .. " (after pouch)", true)
-bench.Has("Artisan: 200 rep", Hover(WRIT, "Artisan"), "200 rep (Artisan)", true)
--- The coin pouch's value (user, 2026-11-20)
-bench.Has("Journeyman pouch: a range", shown, "coin pouch " .. addon:FormatMoney(500) .. "-" .. addon:FormatMoney(1900), true)
-bench.Has("Expert pouch: average", Hover(WRIT, "Expert"), "coin pouch avg " .. addon:FormatMoney(3600), true)
+-- Per point of rep, writ included, pouch average off: (17s - 24s) / 175,
+-- 4c back (user, 2026-11-20)
+bench.Has("cost per rep", shown, "cost per rep " .. addon:PerRepText(-700 / 175) .. " (after pouch)", true)
+bench.Has("Artisan: 300 rep", Hover(WRIT, "Artisan"), "300 rep (Artisan)", true)
+-- The coin pouch's value (user, 2026-11-20), scaled by the hotfix's "up
+-- to" amounts: an estimate, so ~
+bench.Has("Journeyman pouch: a range", shown, "coin pouch ~" .. addon:FormatMoney(1000) .. "-" .. addon:FormatMoney(3800), true)
+bench.Has("Expert pouch: average", Hover(WRIT, "Expert"), "coin pouch avg ~" .. addon:FormatMoney(9000), true)
 -- A level read from a hover is kept (the trade tab has none to read);
 -- with none kept and none on the hover, no reward line
 bench.Equal("hovered level kept: the last one read", GoldsmithDB.writLevels["Test Bench Gloves"], "Expert")
@@ -79,7 +81,7 @@ bench.Equal("listed writ: its item's ID", sword.itemID, 3853)
 bench.Equal("listed writ: its level", sword.level, "Expert")
 bench.Equal("colored level line read", (function()
     local text = Hover(WRIT, "|cffffd100Expert|r ")
-    return text:find("125 rep (Expert)", 1, true) ~= nil
+    return text:find("225 rep (Expert)", 1, true) ~= nil
 end)(), true)
 C_Item.GetItemInfoInstant = instant
 
@@ -114,6 +116,34 @@ local unitName = UnitName
 UnitName = function(unit) if unit == "npc" then return quest.npc end return unitName(unit) end
 bench.Fire("QUEST_COMPLETE")
 bench.Has("turned in: saved", Hover(WRIT, "Journeyman"), "hand in Test Customer, Wetlands (20-30)", true)
+-- Done only once the quest is really turned in, and for good on this
+-- character: writs are one-time since 2026-12-08 (user, 2026-12-22)
+bench.Equal("window open: not done yet", addon:WritDone("Test Bench Gloves"), false)
+bench.Fire("QUEST_TURNED_IN", 4242, 0, 0)
+bench.Equal("turned in: done", addon:WritDone("Test Bench Gloves"), true)
+bench.Equal("its quest kept", GoldsmithDB.writHandIns["Test Bench Gloves"].questID, 4242)
+local entry = GoldsmithDB.writHandIns["Test Bench Gloves"]
+entry.done[addon.charKey], entry.time = time() - 3 * 86400, time() - 3 * 86400
+bench.Equal("days later: still done", addon:WritDone("Test Bench Gloves"), true)
+local me = addon.charKey
+addon.charKey = "Other Alt-Realm"
+bench.Equal("another character: not done", addon:WritDone("Test Bench Gloves"), false)
+local log = C_QuestLog
+C_QuestLog = setmetatable({ IsQuestFlaggedCompleted = function(id) return id == 4242 end }, { __index = log })
+bench.Equal("another character the game says did it: done", addon:WritDone("Test Bench Gloves"), true)
+C_QuestLog = log
+addon.charKey = me
+-- The window seen again doesn't lose it
+bench.Fire("QUEST_PROGRESS")
+bench.Equal("seen again: still done", addon:WritDone("Test Bench Gloves"), true)
+-- Another quest turned in after a writ's window: not the writ
+local getQuestID = GetQuestID
+GetQuestID = function() return 777 end
+quest = { title = "Craftsman's Writ: Blue Overalls", npc = "Alyce", zone = "Arathi Highlands" }
+bench.Fire("QUEST_PROGRESS")
+bench.Fire("QUEST_TURNED_IN", 888, 0, 0)
+bench.Equal("another quest turned in: not done", addon:WritDone("Blue Overalls"), false)
+GetQuestID = getQuestID
 -- A title without the item: the one item it asks for names the writ
 quest = { title = "A Pending Order", item = "Moonsteel Broadsword", npc = "Meliri", zone = "Moonglade" }
 bench.Fire("QUEST_PROGRESS")

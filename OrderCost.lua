@@ -234,7 +234,7 @@ local function Create(page, form)
         holder.line3:SetPoint("TOPLEFT", holder.queue, "BOTTOMLEFT", 0, -6)
         UI.SetTooltip(holder.queue, function(tooltip)
             tooltip:AddLine("Add to queue", 1, 1, 1)
-            tooltip:AddLine("Puts this order in the queue so Buy next and the vendor panel shop for your part of the materials. Craft it here in the order window as usual; it leaves the queue once crafted.",
+            addon:Explain(tooltip, "Puts this order in the queue so Buy next and the vendor panel shop for your part of the materials. Craft it here in the order window as usual; it leaves the queue once crafted.",
                 0.8, 0.8, 0.8, true)
         end)
     end

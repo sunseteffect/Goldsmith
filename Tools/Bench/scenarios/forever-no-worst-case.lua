@@ -27,8 +27,11 @@ local function Hover()
     end
     return table.concat(text, "\n")
 end
+-- With Ctrl since 2026-12-26 (declutter S3)
+bench.world.modifiers.ctrl = true
 local retail = Hover()
-bench.Has("retail: worst case", retail, "Worst case (no procs)", true)
+bench.world.modifiers.ctrl = nil
+bench.Has("retail: worst case (Ctrl)", retail, "Worst case (no procs)", true)
 addon.isForever = true
 addon:DataChanged()
 addon.RefreshWindow()

@@ -58,11 +58,13 @@ bench.Equal("all entries back", Count(), all)
 -- The search line sits above the filters
 bench.Check("filters under the search", select(5, view.chips[1]:GetPoint(1)) < 0)
 -- One item from its page: the "Item: ... x" chip sits on the search line
--- (user, 2026-11-10), left, right after the box
+-- (user, 2026-11-10), after the box and the dates beside it (2026-12-25)
 addon:OpenHistory({ item = name })
 bench.Advance(3)
 bench.Check("item chip shows", view.itemChip:IsShown())
 local _, relativeTo = view.itemChip:GetPoint(1)
-bench.Check("on the search line, after the box", relativeTo == view.searchBox)
+bench.Check("on the search line, after the box and dates", relativeTo == view.dates)
+local _, datesTo = view.dates:GetPoint(1)
+bench.Check("dates right after the box", datesTo == view.searchBox)
 bench.Has("names the item", table.concat(bench.Screen(), "\n"), "Item: " .. name, true)
 bench.Done()

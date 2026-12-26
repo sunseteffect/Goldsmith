@@ -1309,6 +1309,13 @@ function addon:PriceConfirmed(itemID, name, source)
     source = source or ""
     if source:find("^TSM") or source == "Blizzard" or source == "Vendor" or source == "Contents" then return true end
     if itemID and GetTSMValue("DBMarket", itemID) then return true end
+    -- TSM's region sales count too: a selling price is capped at what it
+    -- sells for anyway (SALE_HIGH_RATIO). TSM's realm data can be missing
+    -- where its region data isn't: the TSM app synced only Horde, so on an
+    -- Alliance character DBMarket was empty and Refined Deeprock Salt (161
+    -- listed at 9.79g, 131 sold a day in the region, cost 3.75s) was "not
+    -- counted" and left off the to-do (Forever, user 2026-12-26).
+    if itemID and GetTSMValue("DBRegionSaleAvg", itemID) then return true end
     local data = GoldsmithPriceData
     if itemID and data and data.items and data.items[itemID] then return true end
     return name and GetOwnSoldPerDay(name) and true or false
@@ -1848,9 +1855,26 @@ local function SaveRecipe(recipeID, quiet, attempt, profession, unlearned)
     GoldsmithDB.unlearned[recipeID] = nil
 
     local isNew = GoldsmithDB.recipes[recipeID] == nil
+    local before = GoldsmithDB.recipes[recipeID]
+    -- What it needs nearby ("Fermenter", "Anvil"), kept for the planner
+    -- (RecipeToolItems): a Fermenter is an item you place, and the game
+    -- only says so while the profession is open (user, 2026-12-18)
+    local tools
+    if C_TradeSkillUI.GetRecipeRequirements then
+        local okR, requirements = pcall(C_TradeSkillUI.GetRecipeRequirements, recipeID)
+        for _, r in ipairs(okR and type(requirements) == "table" and requirements or {}) do
+            if type(r.name) == "string" and r.name ~= "" then
+                tools = tools or {}
+                table.insert(tools, r.name)
+            end
+        end
+        if okR and type(requirements) == "table" and not tools then tools = false end
+    end
+    if tools == nil then tools = before and before.tools end
 
     addon.recipesVersion = addon.recipesVersion + 1
     GoldsmithDB.recipes[recipeID] = {
+        tools = tools or nil,
         recipeID = recipeID,
         name = schematic.name,
         profession = profession,
@@ -3912,6 +3936,41 @@ function addon:GetUnitCostBasis(itemName, units, itemID)
     end
 end
 
+-- A sale's cost: GetUnitCostBasis, else loot. Something no recipe of yours
+-- makes and Goldsmith never saw you buy, craft or get as a reward was
+-- found in the world: it cost nothing (user, 2026-12-25: 52 sales of
+-- world drops, recipes, pages and writs were left out of profit, to be
+-- marked free one by one). Only for sales: break-even, stock and Sell now
+-- still need a real cost. "I paid for this" (SetPaidItem) undoes it for
+-- an item: its sales are unknown again.
+function addon:SaleCostBasis(itemName, units, itemID)
+    local cost, partial, source = addon:GetUnitCostBasis(itemName, units, itemID)
+    if cost or not itemName then return cost, partial, source end
+    if GoldsmithDB.paidItems and GoldsmithDB.paidItems[itemName] then return nil end
+    return 0, false, "loot"
+end
+
+function addon:IsPaidItem(itemName)
+    return GoldsmithDB.paidItems ~= nil and GoldsmithDB.paidItems[itemName] == true
+end
+
+function addon:SetPaidItem(itemName, paid)
+    GoldsmithDB.paidItems = GoldsmithDB.paidItems or {}
+    GoldsmithDB.paidItems[itemName] = paid or nil
+    -- Sales saved as loot when they came in
+    for _, e in ipairs(addon.ledger:getAll()) do
+        if e.type == "REVENUE" and e.item == itemName then
+            if paid and e.costSource == "loot" then
+                e.costBasis, e.costSource = nil, nil
+            elseif not paid and not e.costBasis then
+                e.costBasis, e.costSource = 0, "loot"
+            end
+        end
+    end
+    addon:DataChanged()
+    if addon.Refresh then addon.Refresh() end
+end
+
 -- Sales saved before the fix to value materials by item (2026-10-10) with a recipe estimate though you had bought
 -- the item: their cost becomes what you paid, from the newest purchases
 -- before the sale that cover it. Runs once (estimatedSalesRepaired).
@@ -4003,6 +4062,13 @@ function addon:KnownItemName(itemID)
                 end
             end
         end
+        -- What a recipe you haven't learned makes: a Fermenter in a plan read
+        -- "item 279970" in its old-prices line (user, 2026-12-19)
+        for _, recipe in pairs(GoldsmithDB.unlearned or {}) do
+            if recipe.outputItemID and recipe.outputName then
+                knownNames[recipe.outputItemID] = knownNames[recipe.outputItemID] or recipe.outputName
+            end
+        end
     end
     return knownNames[itemID] or ("item " .. itemID)
 end
@@ -4065,6 +4131,14 @@ end
 -- 2026-10-11). In Goldsmith's own hovers (the Crafts tab shares
 -- AddRecipeTooltipLines) they're explanations like any other (addon:Explain).
 local detailHidden = false
+-- A whole line that waits for Ctrl (user, 2026-12-25: hovers show what you
+-- act on; Ctrl for the values behind it, to check Goldsmith). True when
+-- it should be drawn now; otherwise the "Hold Ctrl" hint is owed.
+local function Extra()
+    if IsControlKeyDown() then return true end
+    detailHidden = true
+    return false
+end
 local function Detail(tooltip, text)
     if IsControlKeyDown() then
         tooltip:AddLine("  " .. text, 0.6, 0.6, 0.6)
@@ -4172,6 +4246,10 @@ local function AddTooltipLines(tooltip, data)
     -- Sage's Gloves of the Prophet said "break-even on yours", 2026-11-24).
     -- What yours cost you still shows.
     local listable = addon:CanAuction(data.id) ~= false and not ShowsBound(tooltip, data)
+    -- Break-even when it's yours to post; what it cost you otherwise (user,
+    -- 2026-12-25: "break even ... only if i am going to post on the AH.
+    -- Cost is also important for when i don't sell on the AH")
+    local shownBreakEven = false
     if not short and listable then
         local BR, BG, BB = 1, 0.82, 0
         -- Your crafts at the gold they took, as the AH's sell screen has
@@ -4182,17 +4260,18 @@ local function AddTooltipLines(tooltip, data)
         if own and own > 0 and ownSource ~= "gathered" and breakEven > 0 then
             tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r break-even on yours",
                 FormatGold(breakEven / (1 - AH_CUT)) .. (ownPartial and "+" or ""), 1, 1, 1, BR, BG, BB)
+            shownBreakEven = true
         elseif not own then
             -- None of yours: from the estimated cost (a recipe you haven't
-            -- crafted yet)
+            -- crafted yet). Nothing to post, so with Ctrl.
             local unitCost, partial = addon:GetUnitCostBasis(name)
-            if unitCost and unitCost > 0 then
+            if unitCost and unitCost > 0 and Extra() then
                 tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r break-even price",
                     FormatGold(unitCost / (1 - AH_CUT)) .. (partial and "+" or ""), 1, 1, 1, BR, BG, BB)
             end
         end
     end
-    if own then
+    if own and (short or not shownBreakEven or Extra()) then
         tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r yours cost you",
             string.format("%s%s each", FormatGold(own), ownPartial and "+" or ""), 1, 1, 1, 1, 1, 1)
         if not short then
@@ -4227,8 +4306,9 @@ local function AddTooltipLines(tooltip, data)
     -- A pigment's milled cost is part of "yours cost you" above.
 
     -- Today's price vs its usual price, once there's enough history
+    -- On its own only when it's far off usual (15%+, colored); else Ctrl
     local insight = addon:GetPriceInsight(data.id)
-    if insight then
+    if insight and (short or math.abs(insight.diff) >= 0.15 or Extra()) then
         local pct = insight.diff * 100
         local r, g, b = 0.8, 0.8, 0.8
         if pct <= -15 then r, g, b = 0.3, 1, 0.3 elseif pct >= 15 then r, g, b = 1, 0.6, 0.2 end
@@ -4281,8 +4361,12 @@ function addon:AddRecipeTooltipLines(tooltip, recipe, itemID, showBreakdown, sho
     if info.partial then
         costText = costText .. " (missing " .. #info.missing .. ")"
     end
-    -- "Now": today's prices and your stats, unlike "yours cost you" above
-    tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r cost to craft now", costText, 1, 1, 1, 1, 1, 1)
+    -- "Now": today's prices and your stats, unlike "yours cost you" above.
+    -- With Ctrl when there's a profit to show: the profit is what you act
+    -- on, and Short keeps both.
+    if short or not info.profit or Extra() then
+        tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r cost to craft now", costText, 1, 1, 1, 1, 1, 1)
+    end
 
     -- Profit if sold at the current AH price, after the AH cut
     if info.profit then
@@ -4305,7 +4389,7 @@ function addon:AddRecipeTooltipLines(tooltip, recipe, itemID, showBreakdown, sho
         if not short then
             if addon:OtherTooltipHasPrice() then
                 Detail(tooltip, "AH price " .. info.priceAgeText)
-            else
+            elseif Extra() then
                 tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r AH price",
                     string.format("%s each (%s)", FormatGold(info.price), info.priceAgeText), 1, 1, 1, 1, 1, 1)
             end
@@ -4313,20 +4397,23 @@ function addon:AddRecipeTooltipLines(tooltip, recipe, itemID, showBreakdown, sho
     end
     if short then return end
 
-    if info.demand then
+    if info.demand and Extra() then
         local r, g, b = addon:Color(addon:DemandColor(info.demand, itemID))
         tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r sold per day",
             string.format("%s (%s)", addon:FormatDemand(info.demand), info.demandSource), 1, 1, 1, r, g, b)
     end
-    if info.saleRate then
+    if info.saleRate and Extra() then
         local r, g, b = addon:Color(addon:SaleRateColor(info.saleRate))
         tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r sale rate",
             addon:FormatSaleRate(info.saleRate) .. " of listings sell", 1, 1, 1, r, g, b)
     end
 
-    -- Which stats the cost uses
+    -- Which stats the cost uses (none on Forever: no multicraft or
+    -- resourcefulness there)
     local s = info.stats
-    if s then
+    if addon.isForever then
+        -- nothing
+    elseif s then
         local outputPerCraft = addon:GetCraftModel(recipe)
         local parts = {}
         if s.multicraft > 0 then table.insert(parts, string.format("multicraft %.1f%%", s.multicraft)) end
@@ -4338,6 +4425,7 @@ function addon:AddRecipeTooltipLines(tooltip, recipe, itemID, showBreakdown, sho
             #parts > 0 and table.concat(parts, ", ") or "no multicraft or resourcefulness",
             outputPerCraft))
     else
+        -- (user, 2026-12-26: shown on Forever, where nothing has them)
         Detail(tooltip, "Base recipe numbers (older recipes have no multicraft or resourcefulness)")
     end
 

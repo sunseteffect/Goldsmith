@@ -52,6 +52,9 @@ local TABS = {
 --                 filters = function(view) (optional: what narrows the tab
 --                 now, a list of { label, clear = function }, for the
 --                 Filtered marker),
+--                 filterChipSpot = function(view) (optional: a frame whose
+--                 top right gets the Filtered marker, nil for the header,
+--                 or false for none on the screen showing now),
 --                 legend = function(view) (optional: what clicks do on the
 --                 screen showing now, a list of { kind, text }, see
 --                 ClickLegendText),
@@ -652,6 +655,26 @@ function addon:CreateWindow()
     -- Forever has one expansion: nothing to pick
     if addon.isForever then expansionButton:SetAlpha(0); expansionButton:EnableMouse(false); expansionButton:SetWidth(1) end
 
+    -- Forever: only the faction you're on (OnlyMyFaction), ticked until
+    -- you untick it. Shown once you have characters on both sides.
+    local factionCheck
+    if addon.isForever then
+        local side = UnitFactionGroup and UnitFactionGroup("player")
+        side = (side == "Alliance" or side == "Horde") and side or nil
+        factionCheck = UI.Checkbox(header, "Only " .. (side or "my faction"), function(checked)
+            addon:SetOnlyMyFaction(checked)
+        end)
+        factionCheck:SetPoint("LEFT", rangeButton, "RIGHT", 14, 0)
+        UI.SetTooltip(factionCheck, function(tooltip)
+            tooltip:AddLine(factionCheck.label:GetText(), 1, 1, 1)
+            -- Short, like the Crafts filters: no Ctrl (user, 2026-12-26)
+            tooltip:AddLine("The other faction's characters, stock and sales are left out: their AH and mail are apart from yours.",
+                0.8, 0.8, 0.8, true)
+            tooltip:AddLine("Untick to see both. Stats always counts both.", 0.6, 0.6, 0.6, true)
+        end, "ANCHOR_BOTTOM")
+        factionCheck:Hide()
+    end
+
     local closeButton = UI.IconButton(header, 34, "X", nil, function() frame:Hide() end,
         { font = "close", hoverColor = "loss" })
     UI.SetTooltip(closeButton, function(tooltip)
@@ -760,7 +783,12 @@ function addon:CreateWindow()
     -- Without Auctionator: a hover on where prices come from, and how to
     -- get fresher ones (user, 2026-10-09: encourage Auctionator)
     local priceHover = CreateFrame("Frame", nil, header)
-    priceHover:SetAllPoints(priceText)
+    -- Only over the words: the label spans the header's middle (it's
+    -- right-aligned), and its hover covered Forever's Only Alliance
+    -- checkbox (user, 2026-12-25). Width set with the text, below.
+    priceHover:SetPoint("TOPRIGHT", priceText, "TOPRIGHT")
+    priceHover:SetPoint("BOTTOMRIGHT", priceText, "BOTTOMRIGHT")
+    priceHover:SetWidth(60)
     priceHover:EnableMouse(true)
     UI.SetTooltip(priceHover, function(tooltip)
         tooltip:AddLine("AH prices", 1, 1, 1)
@@ -1150,6 +1178,25 @@ function addon:CreateWindow()
         end
         return list
     end
+    -- Where the chip goes: a tab can put it at the right end of its search
+    -- row (def.filterChipSpot returns that row's frame; user, 2026-12-25),
+    -- else the header
+    local function PlaceFilterChip()
+        local screen = created[ui.tab]
+        local spot = screen and screen.def.filterChipSpot and screen.def.filterChipSpot(screen.view)
+        filterChip:ClearAllPoints()
+        if spot then
+            filterChip:SetPoint("TOPRIGHT", spot, "TOPRIGHT", 0, 0)
+            filterChip:SetFrameLevel(spot:GetFrameLevel() + 10)
+            return
+        end
+        if addon.isForever and not addon.theme.game then
+            filterChip:SetPoint("LEFT", factionCheck and factionCheck:IsShown() and factionCheck or expansionButton, "RIGHT", 12, 0)
+        else
+            filterChip:SetPoint("RIGHT", settingsButton, "LEFT", -8, 0)
+        end
+        filterChip:SetFrameLevel(tabBar:GetFrameLevel() + 5)
+    end
     UpdateFilterChip = function()
         -- The click legend changes with the screen too (a plan, an item's
         -- page), so it's redrawn at the same moments
@@ -1157,8 +1204,14 @@ function addon:CreateWindow()
         FillLegend(screen and screen.def.legend
             and addon:ClickLegendText(screen.def.legend(screen.view)) or "", ui.tab)
         local filters = ActiveFilters()
+        -- A screen the filters don't apply to (a plan opened from the
+        -- Crafts list) hides the marker (user, 2026-12-26)
+        if screen and screen.def.filterChipSpot and screen.def.filterChipSpot(screen.view) == false then
+            filters = {}
+        end
         filterChip:SetShown(#filters > 0)
         if #filters > 0 then
+            PlaceFilterChip()
             filterChip:SetLabel("Filtered: " .. filters[1].label
                 .. (#filters > 1 and (" +" .. (#filters - 1)) or "") .. "   x")
         end
@@ -1217,9 +1270,16 @@ function addon:CreateWindow()
         professionButton.label:SetTextColor(addon:Color(ui.profession ~= "All" and "gold" or "text"))
         rangeButton:SetLabel(addon:GetDateRange(ui.range).label)
         expansionButton:SetLabel(addon:ExpansionFilterLabel())
+        if factionCheck then
+            local shown = addon:HasOtherFaction()
+            factionCheck:SetShown(shown)
+            factionCheck:SetChecked(addon:OnlyMyFaction())
+        end
         local text, color = PriceSourceText()
         priceText:SetText(text)
         priceText:SetTextColor(addon:Color(color))
+        local width = priceText:GetWidth()
+        priceHover:SetWidth(math.max(20, math.min(priceText:GetStringWidth() + 4, width > 0 and width or math.huge)))
         if settings:IsShown() then settings:Update() end
         tabBar:Select(ui.tab)
         if addon.OnTourTab then addon.OnTourTab(ui.tab) end

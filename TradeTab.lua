@@ -117,7 +117,7 @@ end
 
 -- Writs grouped by where they're handed in (a zone, or an area of zones
 -- next to each other), each group under a line with its totals (the ones
--- done today left out), cheapest trip first
+-- you've done left out), cheapest trip first
 local function Grouped(rows, key, descending, byArea)
     local groups, order = {}, {}
     for _, row in ipairs(rows) do
@@ -136,7 +136,7 @@ local function Grouped(rows, key, descending, byArea)
             g.hand.low, g.hand.high = math.min(g.hand.low, row.hand.low), math.max(g.hand.high, row.hand.high)
         end
         if byArea and row.hand then g.zones[row.hand.zone] = (g.zones[row.hand.zone] or 0) + 1 end
-        -- Counted: on the AH and not done today; per rep only over the
+        -- Counted: on the AH and not done; per rep only over the
         -- ones whose level (so rep) is known
         if row.net and not row.done then
             g.count, g.net = g.count + 1, g.net + row.net
@@ -222,7 +222,7 @@ local function FillWrit(row, item)
     c.per:SetTextColor(addon:Color(item.per and (dim and "dim" or "gold") or "dim"))
     if c.hand then
         if item.done then
-            c.hand:SetText("done today")
+            c.hand:SetText("done")
             c.hand:SetTextColor(addon:Color("dim"))
         elseif item.hand then
             c.hand:SetText(addon:HandInText({ zone = item.hand.zone, low = item.hand.low, high = item.hand.high }))
@@ -298,10 +298,10 @@ local function RowTooltip(tooltip, item)
             for _, zone in ipairs(zones) do
                 Line(tooltip, zone, item.zones[zone] .. (item.zones[zone] == 1 and " writ" or " writs"))
             end
-            addon:Explain(tooltip, "Zones next to each other, to do these writs in one trip. Done today and ones not on the AH aren't counted.")
+            addon:Explain(tooltip, "Zones next to each other, to do these writs in one trip. Ones you've done and ones not on the AH aren't counted.")
             return
         end
-        addon:Explain(tooltip, "Writs handed in here, to do in one trip. Done today and ones not on the AH aren't counted.")
+        addon:Explain(tooltip, "Writs handed in here, to do in one trip. Ones you've done and ones not on the AH aren't counted.")
         return
     end
     if item.kind == "crate" then
@@ -338,7 +338,7 @@ local function RowTooltip(tooltip, item)
     else
         Line(tooltip, "Hand in", "not known yet", 0.6, 0.6, 0.6)
     end
-    if item.done then Line(tooltip, "Today", "done: once a day each", 0.6, 0.6, 0.6) end
+    if item.done then Line(tooltip, "Done", "on this character: once each", 0.6, 0.6, 0.6) end
     if item.have > 0 then Line(tooltip, "Writs in your bags", tostring(item.have)) end
     if item.haveItem and item.haveItem > 0 then Line(tooltip, "Item in your bags", tostring(item.haveItem)) end
 end
@@ -383,7 +383,7 @@ local function Create(parent)
     view.hideUnpriced:SetPoint("LEFT", view.hideHigh, "RIGHT", 16, 0)
     UI.SetTooltip(view.hideUnpriced, function(tooltip)
         tooltip:AddLine("Only on the AH", 1, 1, 1)
-        addon:Explain(tooltip, "Only what you can buy today: the writ or crate and what it needs have a price.")
+        tooltip:AddLine("Only what you can buy today: the writ or crate and what it needs have a price.")
     end)
 
     view.list = UI.List(parent, {
@@ -492,7 +492,6 @@ end
 local function Legend()
     return {
         { "click", ": item page" },
-        { "hover", ": details" },
     }
 end
 

@@ -84,13 +84,11 @@ TAB_PARTS.overview = function(list)
     Add(list, "Profit on sales",
         "Profit on what you sold in the dates picked at the top, after what the items cost you and AH deposits. All your characters.",
         view.tiles[1])
-    Add(list, "Sales", "Gold from your sales after the AH cut. All your characters.", view.tiles[2])
+    Add(list, "Queue", "What the queue of the character you're on makes and what's left to buy. Click it to open the Queue tab.", view.tiles[2])
     Add(list, "Gold in stock",
         "What the crafted items and materials you hold sell for now, on every character. Click it to see them.",
         view.tiles[3])
-    if addon.isForever then
-        Add(list, "Last AH scan", "When you last scanned the AH on this realm. Scan again for fresh prices.", view.tiles[4])
-    else
+    if view.tiles[4] then
         Add(list, "Concentration",
             "Concentration on the character you're on, and what it's worth spent now. Hover for every character.",
             view.tiles[4])
@@ -113,7 +111,7 @@ TAB_PARTS.overview = function(list)
             view.others)
     end
     Add(list, "Charts",
-        "Profit by day, total gold, and gold per hour of goldmaking. The arrows switch between them.",
+        "Profit by day and total gold. The arrows switch between them.",
         view.chartPanel)
     Add(list, "Gold goal",
         "A gold goal to work toward, counted from when you set it. Click it to set or change one.",
@@ -155,8 +153,11 @@ TAB_PARTS.crafts = function(list)
             view.salvage)
     else
         Add(list, "Show",
-            "Recommended (solid bets), All crafts, or Not learned yet: recipes worth going to learn. It can hide gear too, and on Forever show only crafts that still give a skill point (Has skill up).",
-            view.show)
+            "Recommended (solid bets), All crafts, or Not learned yet: recipes worth going to learn.",
+            view.showChips[1], view.showChips[#view.showChips])
+        Add(list, "Hide and show",
+            "Hide gear, show ignored crafts" .. (addon.isForever and ", or only crafts that still give a skill point" or "") .. ".",
+            view.hideGear, view.showIgnored)
         Add(list, "Only this character",
             "Only what the character you're on can make, with their own stats.", view.onlyMine)
         Add(list, "Find a craft", "Search every craft and salvage by name. Type cooldown for every recipe with a cooldown.", view.searchBox)
@@ -166,7 +167,7 @@ TAB_PARTS.crafts = function(list)
                 view.concSwitch)
         end
         Add(list, "Crafts",
-            "Every craft with its cost from your own crafting stats, AH price, profit, how many you have (AH listings too) and how well it sells. A grey line under a row says who makes it, or whether it uses concentration. Make and Batch profit say how many to make and what that batch earns. Click one for its plan, or right-click it to queue the Make number or choose how many. Right-click a column name to hide or show columns (drag the window's bottom-right corner wider for more), like Break-even, Vs usual (a price spike) or Listed." .. (addon.isForever
+            "Every craft with its cost from your own crafting stats, profit, how many you have (AH listings too) and how well it sells. A grey line under a row says who makes it, or whether it uses concentration. Make and Batch profit say how many to make and what that batch earns. Click one for its plan, or right-click it to queue the Make number or choose how many. Right-click a column name to hide or show columns (drag the window's bottom-right corner wider for more), like AH price, Break-even, Vs usual (a price spike) or Listed." .. (addon.isForever
                 and " Enchants show their material cost; they can't go on the AH, so in a trade charge at least that." or ""),
             view.list)
         Add(list, "Concentration to spend",
@@ -256,6 +257,9 @@ TAB_PARTS.history = function(list)
     if not view then return end
     local chips = view.chips or {}
     Add(list, "Find an item", "Show only entries whose item name has what you type.", view.searchBox)
+    if view.dates then
+        Add(list, "Dates", "One day or a range, for History only. Click for a calendar (a second day makes a range), type 12/23 or 12/20 - 12/25, or step with the arrows.", view.dates)
+    end
     Add(list, "Kinds", "Show one kind: sales, purchases, deposits, crafts, orders, gathering or boxes opened.",
         chips[1], chips[#chips])
     Add(list, "Character", "Show one character's entries.", view.character)
@@ -269,11 +273,8 @@ TAB_PARTS.characters = function(list)
     if not view then return end
     local card = view.cards and view.cards[1]
     if Shown(card) then
-        Add(list, "Exclude",
-            "Leave out a character you don't play: their gold, stock and recipes stay out of everything.",
-            card.exclude)
         Add(list, "A character",
-            "Professions, concentration, craft cooldowns and a to-do list for each character, most gold first. Click a to-do to open its plan, or right-click to queue it.",
+            "Professions, concentration, craft cooldowns and a to-do list for each character, most gold first. Click a to-do to open its plan, or right-click to queue it. Right-click the card to exclude a character you don't play.",
             card)
     end
     Add(list, "Followed",

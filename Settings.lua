@@ -353,10 +353,16 @@ function addon:IsWorking()
     return current ~= nil
 end
 
--- False for a character excluded (Settings or the Characters tab)
-function addon:IsCharacterIncluded(charKey)
+-- Excluded in Settings or on the Characters tab
+function addon:IsCharacterExcluded(charKey)
     local excluded = addon:Setting("excluded")
-    return not (excluded and excluded[charKey])
+    return (excluded and excluded[charKey]) and true or false
+end
+
+-- False for a character excluded, or of the other faction while only
+-- yours is shown (Forever, OnlyMyFaction)
+function addon:IsCharacterIncluded(charKey)
+    return not addon:IsCharacterExcluded(charKey) and addon:FactionShown(charKey)
 end
 
 -- Also on the Characters tab. Most cached results are kept for every
@@ -530,6 +536,8 @@ function addon:FollowedLabel(parent)
         tooltip:AddLine("Suggestions you followed, last 7 days", 1, 1, 1)
         -- With Ctrl, like the other explanations (user, 2026-10-11)
         addon:Explain(tooltip, "Crafts of what Goldsmith suggested, made within a day and up to the number suggested (from Goldsmith or the game's window), and what they sold for.")
+        -- A gap under the title, as the Overview tiles (user, 2026-12-26)
+        tooltip:AddLine(" ")
         -- Compact: one line per item, a mark for how it did, and a second
         -- line only when it fell short. Two or three lines each, with the
         -- totals repeated, was "an eye sore" (user, 2026-10-16).
@@ -575,8 +583,15 @@ function addon:FollowedLabel(parent)
                 tooltip:AddLine("    fell short: expected " .. Signed(s.expected), er, eg, eb)
             end
         end
-        -- One label to a line, easier to read (user, 2026-10-11)
-        addon:Explain(tooltip, "21/37 sold: of the 37 you made, 21 have sold. Profit is on those.")
+        -- One label to a line, easier to read (user, 2026-10-11). The sold
+        -- example is a real row's: a made-up "21/37" next to "64 of 64"
+        -- read as a contradiction (user, 2026-12-26)
+        if addon:ExplanationsShown() then tooltip:AddLine(" ") end
+        local example = f.items[1]
+        if example then
+            addon:Explain(tooltip, string.format("%d/%d sold: of the %d you made, %d sold. Profit is on those.",
+                example.sold, example.made, example.made, example.sold))
+        end
         addon:Explain(tooltip, FOLLOWED_ON_TARGET .. " On target: its sales made at least 80% of the expected profit (or, when a loss was expected, lost no more than that).")
         addon:Explain(tooltip, FOLLOWED_SHORT .. " Fell short: its sales made less than that.")
         addon:Explain(tooltip, "Of expected profit: what the sold ones made, all together, against what Goldsmith expected for them. Over 100% beat the plan.")
@@ -941,7 +956,7 @@ local HELP = {
     },
     tooltips = {
         "Item tooltips",
-        "Full: everything Goldsmith knows about the item, such as what you paid, how today's price compares, what yours cost you, break-even, and the cost and profit of crafting it now with your stats.",
+        "Full: what you act on: break-even on yours when you can post it, else what yours cost you, and the profit of crafting it now. Hold Ctrl for the rest: cost to craft, AH price, sales, today's price against usual.",
         "Short: cost and profit of crafting it now for things you craft, otherwise what you paid and today's price against usual.",
         "Off: no Goldsmith lines. Everything is still on the item's page in /gsm.",
     },
@@ -1909,7 +1924,7 @@ function addon:CreateSettingsPanel(parent)
                 local color = RAID_CLASS_COLORS and entry.data.class and RAID_CLASS_COLORS[entry.data.class]
                 if color then row.title:SetTextColor(color.r, color.g, color.b) else row.title:SetTextColor(addon:Color("text")) end
                 row:SetDescription(ProfessionList(entry.data))
-                row.control:SetOn(addon:IsCharacterIncluded(entry.key))
+                row.control:SetOn(not addon:IsCharacterExcluded(entry.key))
                 Place(row, ROW_HEIGHT)
             end
         elseif page.list == "ignored" then
@@ -2004,7 +2019,7 @@ local HELP_SECTIONS = {
         addon:Colorize("Crafts", "text") .. ": what you can make, with its cost, profit, how many you have (bags, banks, mail and AH listings) and how well it sells. Show picks Recommended, All crafts or Not learned yet (recipes worth going to learn), and can hide gear or, on Forever, show only crafts with a skill up. Search by name; cooldown lists every recipe with a cooldown. Right-click a column name to hide or show columns (here, in the Queue, History and Items); for more at once, drag the window's bottom-right corner wider. Make and Batch profit show how many Do this next would make and what that batch earns. Crafts has more to show: Break-even, Vs usual (today's price against usual) and Listed (how many are on the AH). Click a craft to plan it: type how many crafts, and it shows what they make and what to buy. With concentration it plans only what yours covers now; Why this mix shows the material qualities compared, and clicking one uses it instead.",
         addon:Colorize("Queue", "text") .. ": crafts lined up to make, with one shopping list and a button that does the next step. A material several crafts need is made for all of them at once. One only another of your characters can make goes on their queue, and the mailbox panel sends it over.",
         addon:Colorize("Items", "text") .. ": any item's page (Craft it into: every recipe that uses it, with its profit), In stock for everything you hold (what Gold in stock on the Overview counts), Cheap materials (right-click one to stock up), and the Held board with what sells above break-even now first.",
-        addon:Colorize("History", "text") .. ": every sale, purchase, deposit, craft, order, gathering and box opened. Crafts stay 90 days. Search by item; right-click an entry to fix it.",
+        addon:Colorize("History", "text") .. ": every sale, purchase, deposit, craft, order, gathering and box opened. Crafts stay 90 days. Search by item, pick a day or a range of dates beside it, and right-click an entry to fix it.",
         addon:Colorize("Stats", "text") .. ": lifetime stats and your Goldsmith title; Share in chat to brag.",
       }) },
     { "Getting to the AH and the mailbox",

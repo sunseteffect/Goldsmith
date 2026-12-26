@@ -162,8 +162,9 @@ addon.RefreshWindow()
 bench.Advance(3)
 list:Update()
 bench.Check("back: Make again", Shown(list, "make"))
--- A narrow window: Make and Batch give the names their room
-for _, child in ipairs({ list:GetChildren() }) do child:SetWidth(760) end
+-- A narrow window: Make and Batch give the names their room (680: AH
+-- price starts hidden since 2026-12-26, so 760 had room)
+for _, child in ipairs({ list:GetChildren() }) do child:SetWidth(680) end
 list:Update()
 bench.Check("narrow: Batch makes room", not Shown(list, "batch"))
 bench.Check("narrow: names keep 150 or more", list.headerCells.item:GetWidth() >= 150, tostring(list.headerCells.item:GetWidth()))
@@ -185,7 +186,9 @@ bench.Equal("no errors after", #bench.TakeErrors(), 0)
 addon:ShowTab("queue")
 bench.Advance(3)
 local queue = addon:GetTabScreen("queue").view.list
-for _, child in ipairs({ queue:GetChildren() }) do child:SetHeight(400) child:SetWidth(860) end
+-- 812: the Crafts column starts hidden since 2026-12-26 (48 wide), so
+-- 860 left room for ROI beside To buy
+for _, child in ipairs({ queue:GetChildren() }) do child:SetHeight(400) child:SetWidth(812) end
 queue:Update()
 local qBoxes = Menu(queue)
 for _, label in ipairs({ "ROI", "Sells for", "To buy" }) do

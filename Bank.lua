@@ -157,7 +157,7 @@ local function CreatePanel()
     end)
     UI.SetTooltip(panel, function(tooltip)
         tooltip:AddLine("Goldsmith", 1, 1, 1)
-        addon:Explain(tooltip, "What your queue needs from the bank. Drag to move it. Right-click to put it back.",
+        tooltip:AddLine("What your queue needs from the bank. Drag to move it. Right-click to put it back.",
             0.6, 0.6, 0.6, true)
     end)
 
@@ -175,7 +175,7 @@ local function CreatePanel()
     end)
     UI.SetTooltip(panel.button, function(tooltip)
         tooltip:AddLine("Take all", 1, 1, 1)
-        addon:Explain(tooltip, "Moves these into your bags: just what the queue needs, splitting stacks.",
+        tooltip:AddLine("Moves these into your bags: just what the queue needs, splitting stacks.",
             0.6, 0.6, 0.6, true)
     end, "ANCHOR_RIGHT")
 end

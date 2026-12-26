@@ -178,8 +178,9 @@ WhyNotBase = function(recipe, row, shownExpansions)
         return string.format("Sells under %d a day, so it may take a long time to sell.", MIN_DEMAND), true
     end
     if addon:IsGear(itemID) and demand < GEAR_MIN_DEMAND and not SoldAtProfit(recipe, row) then
-        return string.format("Gear sells realm by realm: about %s a day across the whole region is a sale every few weeks or months on yours. Recommended once one of yours sells quickly at a profit.",
-            addon:FormatDemand(demand)), true
+        -- No number in it: the same words for every piece of gear, so a
+        -- list says it once (user, 2026-12-25); Sold per day has the number
+        return "Gear sells realm by realm: a few a day across the region is a sale every few weeks or months on yours. Recommended once one of yours sells quickly at a profit.", true
     end
     local saleRate = row.saleRate or addon:GetSaleRate(itemID)
     if saleRate and saleRate < MIN_SALE_RATE and not SoldAtProfit(recipe, row) then
@@ -356,7 +357,7 @@ function addon:GetStockValue(prof)
     local excluded = {}
     for key in pairs(addon:Setting("excluded") or {}) do table.insert(excluded, key) end
     table.sort(excluded)
-    local id = prof .. "|" .. table.concat(excluded, ",")
+    local id = prof .. "|" .. table.concat(excluded, ",") .. "|" .. addon:FactionFilterKey()
     local store = stockCache:Get()
     store[id] = store[id] or StockValue(prof)
     return store[id]
@@ -424,6 +425,17 @@ function addon:HeldCost(item)
     if cost and cost > 0 and (source == "crafted" or source == "paid") then return cost end
 end
 
+-- How many of a held item are on your side (addon:SameSide): the prices in
+-- use are your faction's AH, where the other side's can't go (Forever;
+-- user, 2026-12-19: Mordraxia's Mooncloth, Horde, at the Alliance price)
+local function OnYourSide(item)
+    local count = 0
+    for _, where in ipairs(item.byCharacter or {}) do
+        if where.key == "warband" or addon:SameSide(where.key) then count = count + where.count end
+    end
+    return count
+end
+
 function addon:GetSellNow()
     local list = {}
     local posted = PostedLately()
@@ -432,14 +444,15 @@ function addon:GetSellNow()
         addon:Yield()
         -- Not gear or tools: one realm's listing that may never sell (an
         -- Apprentice Jeweler's Apron "above break-even" at 953g, 2026-10-27)
+        local count = OnYourSide(item)
         local selling = posted[item.name] or ListedNow(item.itemID)
-        local price = not selling and not Wearable(item.itemID) and addon:GetSellNowPrice(item.itemID)
-        local cost, source = HeldCost(item, materials)
+        local price = count > 0 and not selling and not Wearable(item.itemID) and addon:GetSellNowPrice(item.itemID)
+        local cost, source = HeldCost({ itemID = item.itemID, name = item.name, count = count }, materials)
         if price and cost and cost > 0 and (source == "crafted" or source == "paid") then
             local each = price * (1 - AH_CUT) - cost
-            if each >= cost * SELL_NOW_MIN and each * item.count >= SELL_NOW_MIN_GOLD then
-                table.insert(list, { itemID = item.itemID, name = item.name, count = item.count, price = price,
-                    cost = cost, breakEven = cost / (1 - AH_CUT), each = each, gain = each * item.count,
+            if each >= cost * SELL_NOW_MIN and each * count >= SELL_NOW_MIN_GOLD then
+                table.insert(list, { itemID = item.itemID, name = item.name, count = count, price = price,
+                    cost = cost, breakEven = cost / (1 - AH_CUT), each = each, gain = each * count,
                     days = math.floor((time() - item.heldSince) / 86400) })
             end
         end
@@ -462,7 +475,8 @@ function addon:PrintSellNow()
         local price = addon:GetSellNowPrice(item.itemID)
         local cost, source = HeldCost(item, materials)
         local why
-        if posted[item.name] or ListedNow(item.itemID) then why = "posted in the last day or on the AH now"
+        if OnYourSide(item) == 0 then why = "held by the other faction"
+        elseif posted[item.name] or ListedNow(item.itemID) then why = "posted in the last day or on the AH now"
         elseif Wearable(item.itemID) then why = "gear or a tool"
         elseif not price then why = "no price"
         elseif not (cost and cost > 0) or (source ~= "crafted" and source ~= "paid") then why = "no real cost (" .. tostring(source) .. ")"
@@ -530,7 +544,11 @@ StockValue = function(prof)
             if count > 0 then
                 local cost
                 if recipe then
-                    cost = addon:GetCraftedCost(itemID, count)
+                    -- Over all you hold, AH listings included, as break-even
+                    -- and a sale's cost count it: over the bags alone, 27
+                    -- Potion of Zealotry (5 more listed) cost 29.39g here and
+                    -- 27.75g in the Break-even column (2026-12-25)
+                    cost = addon:GetCraftedCost(itemID)
                 elseif name then
                     cost = addon:GetOwnCost(name)
                 end
@@ -860,7 +878,7 @@ function addon:AddGoldWaiting(tooltip, charKey)
         local r, g, b = addon:Color("warning")
         tooltip:AddLine("Your queue needs more than you have: make fewer there.", r, g, b, true)
     end
-    tooltip:AddLine("Best return per gold first, spread over several crafts.", 0.6, 0.6, 0.6, true)
+    addon:Explain(tooltip, "Best return per gold first, spread over several crafts.", 0.6, 0.6, 0.6, true)
     if #gold.waiting > 0 then
         local names = {}
         for _, c in ipairs(gold.waiting) do table.insert(names, c.recipe.outputName) end
@@ -989,6 +1007,14 @@ function addon:BudgetSort(list, value)
     end)
 end
 
+-- A cooldown craft that isn't ready on its crafter: nothing to do now (user,
+-- 2026-12-21: Mooncloth on Mordraxia's to-do with her cooldown 19h away).
+-- Ready ones come from GetCooldownCrafts.
+local function WaitingOnCooldown(recipeID, charKey)
+    local cooldown = addon.GetRecipeCooldown and addon:GetRecipeCooldown(recipeID, charKey)
+    return cooldown ~= nil and not cooldown.ready
+end
+
 function addon:GetBestCrafts(prof, count)
     local list = {}
     for _, recipeID in ipairs(addon:Keys(GoldsmithDB.recipes)) do
@@ -997,7 +1023,7 @@ function addon:GetBestCrafts(prof, count)
         if recipe and (prof == "All" or recipe.profession == prof) and MakesCurrentItem(recipe)
             and addon:CanAuction(recipe.outputItemID) ~= false then
             local charKey = CrafterFor(recipeID)
-            if charKey and addon:IsCharacterIncluded(charKey) then
+            if charKey and addon:IsCharacterIncluded(charKey) and not WaitingOnCooldown(recipeID, charKey) then
                 local row, outputPerCraft = PlainRowFor(charKey, recipe)
                 if row and row.profit and row.profit > 0 and not row.partial
                     and (row.margin or 0) >= addon:Setting("minROI") and IsRecommendable(recipe, row) then
@@ -1050,7 +1076,7 @@ function addon:GetWorthATry(prof, count)
         if recipe and (prof == "All" or recipe.profession == prof) and MakesCurrentItem(recipe)
             and addon:CanAuction(recipe.outputItemID) ~= false then
             local charKey = CrafterFor(recipeID)
-            if charKey and addon:IsCharacterIncluded(charKey) then
+            if charKey and addon:IsCharacterIncluded(charKey) and not WaitingOnCooldown(recipeID, charKey) then
                 local row = PlainRowFor(charKey, recipe)
                 if row and row.profit and row.profit > 0 and not row.partial
                     and (row.margin or 0) >= addon:Setting("minROI") then
@@ -2301,7 +2327,7 @@ local BuildSalesByItem
 
 local function SalesByItem(prof, since)
     local store = salesByItemCache:Get()
-    local id = prof .. "|" .. tostring(since)
+    local id = prof .. "|" .. tostring(since) .. "|" .. addon:FactionFilterKey()
     store[id] = store[id] or BuildSalesByItem(prof, since)
     return store[id]
 end
@@ -2319,7 +2345,8 @@ BuildSalesByItem = function(prof, since)
     end
     for i, e in ipairs(addon.ledger:getAll()) do
         if i % 8 == 0 then addon:Yield() end
-        if e.item and (prof == "All" or e.profession == prof) and (not since or e.timestamp >= since) then
+        if e.item and (prof == "All" or e.profession == prof) and (not since or e.timestamp >= since)
+            and addon:LedgerEntryShown(e) then
             if e.type == "REVENUE" then
                 local item = Item(e)
                 item.units = item.units + e.quantity
@@ -2707,7 +2734,8 @@ function addon:GetHistory(filters)
     local store = historyCache:Get()
     local id = string.format("%s|%s|%s|%s|%s|%s|%s", tostring(filters.prof), tostring(filters.since),
         tostring(filters.kind), tostring(filters.character), tostring(filters.item),
-        filters.item and "" or addon:ExpansionFilterKey(), tostring(filters.search))
+        filters.item and "" or addon:ExpansionFilterKey(), tostring(filters.search)) .. "|" .. addon:FactionFilterKey()
+        .. "|" .. tostring(filters.noCost) .. "|" .. tostring(filters.untilTime)
     store[id] = store[id] or { History(filters) }
     return store[id][1], store[id][2]
 end
@@ -2721,8 +2749,11 @@ History = function(filters)
     local rows, totals = {}, { goldIn = 0, goldOut = 0, worth = 0 }
     local estimates = {}
     local function Estimate(name)
-        if estimates[name] == nil then estimates[name] = addon:GetUnitCostBasis(name) or false end
-        return estimates[name] or nil
+        if estimates[name] == nil then
+            local cost, _, source = addon:SaleCostBasis(name)
+            estimates[name] = cost and { cost, source } or false
+        end
+        if estimates[name] then return estimates[name][1], estimates[name][2] end
     end
     -- Sales saved before sales kept their cost's source: a crafted item
     -- sold before Goldsmith saw you craft it had its cost estimated
@@ -2737,7 +2768,8 @@ History = function(filters)
         return recipes[e.item] and not (firstCraft[e.item] and firstCraft[e.item] <= e.timestamp)
     end
     -- The expansion filter, except for one item's history (from its page)
-    local everything = filters.item ~= nil or addon:AllExpansionsShown()
+    -- (and for sales with no cost: the Profit tile counts every expansion)
+    local everything = filters.item ~= nil or filters.noCost or addon:AllExpansionsShown()
     local shown = {}
     local function Shown(itemID, name)
         if everything then return true end
@@ -2749,6 +2781,7 @@ History = function(filters)
     local function Keep(kind, t, item, profession, character, itemID)
         return (not filters.kind or filters.kind == kind)
             and (not filters.since or t >= filters.since)
+            and (not filters.untilTime or t < filters.untilTime)
             and (not filters.item or filters.item == item)
             and (not filters.search or (item and item:lower():find(filters.search, 1, true) ~= nil))
             and (filters.prof == "All" or profession == filters.prof)
@@ -2760,7 +2793,7 @@ History = function(filters)
         if i % 64 == 0 then addon:Yield() end
         local kind = e.type == "REVENUE" and "Sale" or (e.kind == "DEPOSIT" and "Deposit" or "Purchase")
         local character = e.character and e.realm and addon:CharKeyFor(e.character, e.realm)
-        if Keep(kind, e.timestamp, e.item, e.profession, character, e.itemID) then
+        if Keep(kind, e.timestamp, e.item, e.profession, character, e.itemID) and addon:LedgerEntryShown(e) then
             local row = {
                 kind = kind, time = e.timestamp, item = e.item, itemID = e.itemID, qty = e.quantity,
                 gold = kind == "Sale" and e.totalCopper or -e.totalCopper,
@@ -2772,9 +2805,9 @@ History = function(filters)
                     row.partial = e.costPartial
                     row.costSource = e.costSource or (WasEstimated(e) and "estimated") or nil
                 else
-                    local unit = Estimate(e.item)
+                    local unit, source = Estimate(e.item)
                     cost = unit and unit * e.quantity
-                    row.costSource = cost and "today"
+                    row.costSource = cost and (source == "loot" and "loot" or "today")
                 end
                 row.profitEstimated = row.costSource == "estimated" or row.costSource == "today"
                 row.cost = cost
@@ -2934,6 +2967,21 @@ History = function(filters)
         if only and not next(professions, only) then row.profession = only end
     end
 
+    -- Only sales with no cost known: the ones the Profit on sales tile
+    -- leaves out, opened from it to fix (user, 2026-12-25: "i don't see a
+    -- point in pointing it out if you can't do anything about it")
+    if filters.noCost then
+        local kept = {}
+        totals = { goldIn = 0, goldOut = 0, worth = 0 }
+        for _, row in ipairs(rows) do
+            if row.kind == "Sale" and not row.cost then
+                table.insert(kept, row)
+                totals.goldIn = totals.goldIn + row.gold
+            end
+        end
+        rows = kept
+    end
+
     -- Can be thousands of rows: a sort that can wait for a frame
     addon:Sort(rows, addon.HistoryNewest)
     return rows, totals
@@ -2956,12 +3004,13 @@ local historyCharsCache = addon:NewCache()
 
 function addon:GetHistoryCharacters()
     local store = historyCharsCache:Get()
-    if store.list then return store.list end
+    local id = addon:FactionFilterKey()
+    if store[id] then return store[id] end
     local seen, list = {}, {}
     for _, e in ipairs(addon.ledger:getAll()) do
         if e.character and e.realm then
             local key = addon:CharKeyFor(e.character, e.realm)
-            if not seen[key] then
+            if not seen[key] and addon:FactionShown(key) then
                 seen[key] = true
                 local c = GoldsmithDB.characters[key]
                 table.insert(list, { key = key, name = c and c.name or e.character })
@@ -2969,7 +3018,7 @@ function addon:GetHistoryCharacters()
         end
     end
     table.sort(list, function(a, b) return a.name < b.name end)
-    store.list = list
+    store[id] = list
     return list
 end
 

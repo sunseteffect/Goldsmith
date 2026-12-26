@@ -106,6 +106,81 @@ function addon:CharKey()
     return (addon:PlayerName() or "Unknown") .. "-" .. addon:RealmName()
 end
 
+-- Forever: Alliance and Horde each have their own AH and can't mail or
+-- trade each other, so what a character of the other faction holds can't
+-- sell on yours (user, 2026-12-19: an Alliance character was told to sell
+-- Mordraxia's Mooncloth, who is Horde, at the Alliance price). fromKey:
+-- whose side (default: you). Each character's faction is saved at login
+-- (UpdateAll); one not logged in since counts as before until it is.
+-- Retail: one AH for both.
+function addon:SameSide(charKey, fromKey)
+    if not addon.isForever then return true end
+    fromKey = fromKey or addon.charKey
+    if charKey == fromKey then return true end
+    local chars = GoldsmithDB.characters or {}
+    local theirs = chars[charKey] and chars[charKey].faction
+    local mine = chars[fromKey] and chars[fromKey].faction
+    if fromKey == addon.charKey then
+        local now = UnitFactionGroup and UnitFactionGroup("player")
+        if now == "Horde" or now == "Alliance" then mine = now end
+    end
+    if not (theirs and mine) then return true end
+    return theirs == mine
+end
+
+-- Forever: only the faction you're on, until "Only Alliance" (the header)
+-- is unticked (user, 2026-12-25: "they don't really interact"). Characters
+-- of the other side leave stock, totals, crafts and to-dos
+-- (IsCharacterIncluded), and their sales leave profit, charts and History
+-- (LedgerEntryShown). Stats stays account-wide: older totals are kept
+-- without the character.
+function addon:OnlyMyFaction()
+    return addon.isForever and not (GoldsmithDB.ui2 and GoldsmithDB.ui2.allFactions) or false
+end
+
+function addon:FactionShown(charKey)
+    return not addon:OnlyMyFaction() or addon:SameSide(charKey)
+end
+
+-- Whether any saved character is on the other side: the checkbox shows
+-- only then
+function addon:HasOtherFaction()
+    if not addon.isForever then return false end
+    for key, c in pairs(GoldsmithDB.characters or {}) do
+        if c.faction and not addon:SameSide(key) then return true end
+    end
+    return false
+end
+
+-- For cache keys of results the faction filter changes
+function addon:FactionFilterKey()
+    return addon:OnlyMyFaction() and ("only:" .. tostring(addon.charKey)) or "all"
+end
+
+-- A History entry (sale, purchase, deposit) of a character shown now.
+-- Entries without a character (old ones) always show.
+local entryShown, entryShownFor = {}, nil
+function addon:LedgerEntryShown(e)
+    if not e.character or not addon:OnlyMyFaction() then return true end
+    local now = UnitFactionGroup and UnitFactionGroup("player")
+    local whose = tostring(addon.charKey) .. "|" .. tostring(now)
+    if entryShownFor ~= whose then entryShown, entryShownFor = {}, whose end
+    local id = e.character .. "|" .. tostring(e.realm)
+    local shown = entryShown[id]
+    if shown == nil then
+        local key = e.realm and addon:CharKeyFor(e.character, e.realm)
+        shown = not key or addon:SameSide(key)
+        entryShown[id] = shown
+    end
+    return shown
+end
+
+function addon:SetOnlyMyFaction(only)
+    GoldsmithDB.ui2.allFactions = (not only) or nil
+    addon:DataChanged()
+    if addon.RefreshWindow then addon.RefreshWindow() end
+end
+
 -- The first word of a name: the first name of "Namo Dormammu"
 local function FirstName(name)
     return name and name:match("^(%S+)") or name
@@ -1115,6 +1190,9 @@ local function UpdateAll(loggingOut)
     local c = addon.char
     c.lastSeen = time()
     c.class = select(2, UnitClass("player"))
+    -- For addon:SameSide (may not be known in the first moments of login)
+    local faction = UnitFactionGroup and UnitFactionGroup("player")
+    if faction == "Horde" or faction == "Alliance" then c.faction = faction end
     UpdateProfessions()
     SnapshotConcentration()
     if not loggingOut then RecordGold() end

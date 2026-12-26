@@ -22,7 +22,12 @@ end
 addon:SetSetting("tooltips", "full")
 addon.ledger:addCost("Unassigned", "Bench Hammer of Magic", 1, 900, "PURCHASE", HAMMER)
 local shown = Hover("|cff1eff00|Hitem:" .. HAMMER .. "::|h[Bench Hammer of Magic]|h|r")
-bench.Has("says what you paid", shown, "yours cost you")
-bench.HasNot("another suffix wasn't bought", Hover("|cff1eff00|Hitem:" .. HAMMER .. "::|h[Bench Hammer of the Bear]|h|r"),
-    "yours cost you")
+-- Break-even on screen, what you paid with Ctrl (2026-12-25)
+bench.Has("break-even from what you paid", shown, "break-even on yours")
+bench.world.modifiers.ctrl = true
+bench.Has("with Ctrl, says what you paid", Hover("|cff1eff00|Hitem:" .. HAMMER .. "::|h[Bench Hammer of Magic]|h|r"), "yours cost you")
+local other = Hover("|cff1eff00|Hitem:" .. HAMMER .. "::|h[Bench Hammer of the Bear]|h|r")
+bench.world.modifiers.ctrl = nil
+bench.HasNot("another suffix wasn't bought", other, "yours cost you")
+bench.HasNot("another suffix: no break-even on yours", other, "break-even on yours")
 bench.Done()

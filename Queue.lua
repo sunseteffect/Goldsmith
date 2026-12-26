@@ -1469,7 +1469,7 @@ local function CreatePanel()
     UI.SetTooltip(panel, function(tooltip)
         tooltip:AddLine("Goldsmith queue", 1, 1, 1)
 
-        addon:Explain(tooltip, "Drag to move it. Right-click to put it back or open the Queue tab.", 0.6, 0.6, 0.6, true)
+        tooltip:AddLine("Drag to move it. Right-click to put it back or open the Queue tab.", 0.6, 0.6, 0.6, true)
     end)
 
     panel.lines = {}
@@ -1627,7 +1627,9 @@ local function UpdatePanel()
     panel.button:SetAlpha(enabled and 1 or 0.5)
     panel.hint:SetText(state and state.enabled and addon:QueueAsksLoss(row)
         and addon:Colorize(string.format("now %s: the price fell since you queued it", addon:FormatSignedMoney(row.turnedLoss)), "loss")
-        or KeyText() and ("or press " .. KeyText()) or "set a key in Keybindings > Goldsmith")
+        -- Without a key, nothing: setting one is in the button's hover
+        -- (declutter S14, user 2026-12-26)
+        or KeyText() and ("or press " .. KeyText()) or "")
     panel:Show()
 
     -- Show the next craft in the profession window, once per change (never

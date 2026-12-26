@@ -65,7 +65,18 @@ end
 bench.HasNot("no not-enough warning", screen, "not enough concentration now")
 -- What it takes to start and ingenuity's chance, not an average
 bench.HasNot("no after-ingenuity average", screen, "concentration after ingenuity")
-bench.Has("ingenuity as a chance", screen, "% chance to get ")
+-- In the cost's hover since 2026-12-26 (declutter S7)
+bench.HasNot("ingenuity not in sight", screen, "% chance to get ")
+do
+    local lines = {}
+    local addLine, addDouble = GameTooltip.AddLine, GameTooltip.AddDoubleLine
+    GameTooltip.AddDoubleLine = function(_, l, rt) table.insert(lines, tostring(l) .. " " .. tostring(rt)) end
+    GameTooltip.AddLine = function(_, t) table.insert(lines, tostring(t)) end
+    local ps = addon:GetTabScreen("crafts").view.plan
+    ps.cost.hover:GetScript("OnEnter")(ps.cost.hover)
+    GameTooltip.AddLine, GameTooltip.AddDoubleLine = addLine, addDouble
+    bench.Has("ingenuity as a chance, in the cost's hover", table.concat(lines, "\n"), "% chance to get ")
+end
 
 -- Add to queue from that plan: the queue uses the card's mix too
 bench.Click("Add to queue")

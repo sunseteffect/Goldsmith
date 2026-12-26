@@ -1051,6 +1051,56 @@ local function NodeCost(node)
     return cost
 end
 
+-- Things a recipe needs nearby that are items you place: Forever's
+-- Fermenter for Viridian Dye, which has to be bought or made (user,
+-- 2026-12-18). A needed name counts when a recipe makes an item of that
+-- name. Things found in the world stay a place to stand even then:
+-- Forever's Blacksmithing makes an "Anvil", but every town has one
+-- (Buy next said "Buy 1 Anvil" at the AH, user, 2026-12-23).
+-- One covers the whole batch. Left out while one is placed nearby (the
+-- game says the requirement is met), and in a queue once an earlier
+-- entry already gets one: pool is the queue's (BuildPlan).
+-- Returns { { itemID, name } }.
+local toolsPlanned = setmetatable({}, { __mode = "k" })
+local inTheWorld = { ["Anvil"] = true, ["Forge"] = true, ["Cooking Fire"] = true }
+local function ToolItemID(name)
+    if inTheWorld[name] then return nil end
+    local maker = addon:FindRecipeByOutput(name)
+    if maker and maker.outputItemID then return maker.outputItemID end
+    for _, r in pairs(GoldsmithDB.unlearned or {}) do
+        if r.outputName == name and r.outputItemID then return r.outputItemID end
+    end
+end
+function addon:RecipeToolItems(recipe, pool)
+    local list = {}
+    if not (recipe and recipe.recipeID) then return list end
+    -- What the game says now (only with the profession open), else what
+    -- was saved with the recipe (SaveRecipe)
+    local met, live = {}, nil
+    if C_TradeSkillUI.GetRecipeRequirements then
+        local ok, requirements = pcall(C_TradeSkillUI.GetRecipeRequirements, recipe.recipeID)
+        for _, r in ipairs(ok and type(requirements) == "table" and requirements or {}) do
+            if type(r.name) == "string" and r.name ~= "" then
+                live = live or {}
+                table.insert(live, r.name)
+                if r.met then met[r.name] = true end
+            end
+        end
+    end
+    local names = recipe.tools or live
+    if not names then return list end
+    local planned = pool and (toolsPlanned[pool] or {})
+    if pool then toolsPlanned[pool] = planned end
+    for _, name in ipairs(names) do
+        local itemID = not met[name] and ToolItemID(name)
+        if itemID and itemID ~= recipe.outputItemID and not (planned and planned[itemID]) then
+            if planned then planned[itemID] = true end
+            table.insert(list, { itemID = itemID, name = name })
+        end
+    end
+    return list
+end
+
 -- Plan for making `quantity` of a recipe's item. Returns:
 --   nodes     - top-level material rows (each with children)
 --   cost      - cost of all materials: what you hold at what you paid,
@@ -1122,6 +1172,23 @@ function addon:BuildPlan(recipe, quantity, useOnHand, tier, pool)
                 plan.todayCost = (plan.todayCost or 0) + TodayUnit(node.best) * node.use
                 local total = NodeCost(node)
                 plan.cost = plan.cost + (node.need > 0 and total * node.use / node.need or 0)
+            else
+                plan.complete = false
+            end
+        end
+    end
+    -- An item to place (RecipeToolItems): one for the batch, bought, made
+    -- or from your bags like a material, so it's in the cost, the queue
+    -- and Buy next
+    if crafts > 0 then
+        for _, tool in ipairs(addon:RecipeToolItems(recipe, ctx.pool)) do
+            local node = BuildNode(tool.itemID, tool.name, 1, 1, ctx)
+            node.use, node.tool = 1, true
+            table.insert(plan.nodes, node)
+            if node.best then
+                plan.marketCost = (plan.marketCost or 0) + node.best.unit
+                plan.todayCost = (plan.todayCost or 0) + TodayUnit(node.best)
+                plan.cost = plan.cost + NodeCost(node)
             else
                 plan.complete = false
             end

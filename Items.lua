@@ -24,10 +24,7 @@ local AH_CUT = 0.05
 
 local Money, Signed = function(c) return addon:FormatMoney(c) end, function(c) return addon:FormatSignedMoney(c) end
 
--- As on the Crafts tab: whole percent, rounded toward zero
-local function Roi(margin)
-    return string.format("%d%%", margin >= 0 and math.floor(margin) or math.ceil(margin))
-end
+local function Roi(margin) return addon:RoiText(margin) end
 
 -- "all characters", or "counted characters" with any excluded in Settings
 -- (stock leaves them out; "all" read wrong then, user 2026-10-14)
@@ -174,9 +171,9 @@ local BOARDS = {
     {
         key = "roi", title = "Best ROI",
         empty = "Items sold at least twice, ranked by profit as a share of what they cost you.",
-        value = function(i) return string.format("%.0f%%", i.roi), "profit" end,
+        value = function(i) return Roi(i.roi), "profit" end,
         tooltip = function(tooltip, i)
-            tooltip:AddDoubleLine("ROI", string.format("%.0f%%", i.roi), 0.8, 0.8, 0.8, 1, 1, 1)
+            tooltip:AddDoubleLine("ROI", Roi(i.roi), 0.8, 0.8, 0.8, 1, 1, 1)
             tooltip:AddDoubleLine("Profit", Signed(i.profit), 0.8, 0.8, 0.8, 0.37, 0.81, 0.48)
             tooltip:AddDoubleLine("Sold", tostring(i.units), 0.8, 0.8, 0.8, 1, 1, 1)
         end,
@@ -595,7 +592,7 @@ local function CheapTooltip(tooltip, item)
             tooltip:AddLine(string.format("and %d more", #item.recipes - CHEAP_RECIPES_SHOWN), 0.6, 0.6, 0.6)
         end
     elseif item.milled then
-        addon:Explain(tooltip, "Something you salvage (mill, prospect, and so on) for what comes out.", 0.6, 0.6, 0.6, true)
+        tooltip:AddLine("Something you salvage (mill, prospect, and so on) for what comes out.", 0.6, 0.6, 0.6, true)
     end
     addon:ClickHint(tooltip, "Click to open its page: price history and more.")
     addon:RightClickHint(tooltip, "Right-click to stock up: Buy next buys it at the AH.")
@@ -1311,7 +1308,7 @@ local function CreatePage(parent)
             if heldDays then
                 addon:Explain(tooltip, "Held since your oldest copy was made (oldest sold first).", 0.6, 0.6, 0.6, true)
             elseif d.have > 0 then
-                tooltip:AddLine("No held time: only shown for things you craft to sell, not materials you keep for your own crafts (unless you've listed some this week).",
+                addon:Explain(tooltip, "No held time: only shown for things you craft to sell, not materials you keep for your own crafts (unless you've listed some this week).",
                     0.6, 0.6, 0.6, true)
             end
         end
@@ -1622,7 +1619,7 @@ local function Create(parent)
     view.inBags:SetPoint("LEFT", view.searchBox, "RIGHT", 16, 0)
     UI.SetTooltip(view.inBags, function(tooltip)
         tooltip:AddLine("In stock", 1, 1, 1)
-        addon:Explain(tooltip, "Everything you hold on every character, in bags, " .. (addon.isForever and "banks" or "banks and the warband bank")
+        tooltip:AddLine("Everything you hold on every character, in bags, " .. (addon.isForever and "banks" or "banks and the warband bank")
             .. ", with what it sells for now and how long you've had it. The Overview's Gold in stock is its total.", 0.6, 0.6, 0.6, true)
     end)
     view.cheap = UI.Checkbox(landing, "Cheap materials", function(checked)
@@ -1634,7 +1631,7 @@ local function Create(parent)
     view.cheap:SetPoint("LEFT", view.inBags, "RIGHT", 16, 0)
     UI.SetTooltip(view.cheap, function(tooltip)
         tooltip:AddLine("Cheap materials", 1, 1, 1)
-        addon:Explain(tooltip, string.format("Materials %d%% or more below their usual price (Settings > Cheap materials). Right-click a row to queue the stock-up for Buy next.",
+        tooltip:AddLine(string.format("Materials %d%% or more below their usual price (Settings > Cheap materials). Right-click a row to queue the stock-up for Buy next.",
             addon:Setting("dealPercent")), 0.6, 0.6, 0.6, true)
     end)
     view.note = UI.Text(landing, "label", "dim", "RIGHT")
@@ -1864,7 +1861,6 @@ local function Legend(v)
         local legend = {
             { "click", "an item: its page" },
             { "click", "a column: sort" },
-            { "hover", ": details" },
         }
         if v.listMode == "cheap" then table.insert(legend, 2, { "right", "a material: stock up" }) end
         return legend
@@ -1872,7 +1868,6 @@ local function Legend(v)
     return {
         { "click", "an item: its page" },
         { "shift", "an item in your bags: look it up here" },
-        { "hover", ": details" },
     }
 end
 

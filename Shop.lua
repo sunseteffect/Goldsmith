@@ -97,7 +97,7 @@ local function OtherQueueNote(also)
     if not also and (#addon:GetQueue(addon.charKey) > 0 or #addon:QueueForOthers() > 0) then return nil end
     local names = {}
     for _, key in ipairs(addon:GetQueuedCharacters()) do
-        if key ~= addon.charKey and NeedsBuying(key) then table.insert(names, addon.QueueCharName(key)) end
+        if key ~= addon.charKey and addon:SameSide(key) and NeedsBuying(key) then table.insert(names, addon.QueueCharName(key)) end
     end
     if #names == 0 then return nil end
     local who = #names == 1 and names[1] or (table.concat(names, ", ", 1, #names - 1) .. " and " .. names[#names])
@@ -179,7 +179,7 @@ local function AltStock(entry)
     for _, part in ipairs(entry.parts or {}) do forThem[part.key] = true end
     local best
     for _, s in ipairs(list or {}) do
-        if s.key ~= addon.charKey and s.key ~= "warband" and not forThem[s.key]
+        if s.key ~= addon.charKey and s.key ~= "warband" and not forThem[s.key] and addon:SameSide(s.key)
             and (not best or s.count > best.count) then best = s end
     end
     return best
@@ -691,7 +691,9 @@ function addon:MailJobs()
     local plans = mailPlanCache:Get()
     local jobs, byKey = {}, {}
     local function Add(key, itemID, quantity, bought, name)
-        if quantity <= 0 or key == addon.charKey then return end
+        -- Forever: not to the other faction, mail can't cross (user, 2026-12-19:
+        -- Kaelith, Alliance, was asked to mail Medium Leather to Mahdaxi, Horde)
+        if quantity <= 0 or key == addon.charKey or not addon:SameSide(key) then return end
         local job = byKey[key]
         if not job then
             job = { key = key, name = addon.QueueCharName(key), items = {} }
@@ -863,10 +865,12 @@ end
 -- Excluded characters too: a queue is something you asked for. Leaving
 -- them out kept the All queues box hidden while the note said to tick it,
 -- so there was no way to buy for them (user, 2026-10-24)
+-- Not the other faction's on Forever: what you buy can't be mailed there
+-- (addon:SameSide)
 local function OtherQueueKeys()
     local keys = {}
     for _, key in ipairs(addon:GetQueuedCharacters()) do
-        if key ~= addon.charKey then table.insert(keys, key) end
+        if key ~= addon.charKey and addon:SameSide(key) then table.insert(keys, key) end
     end
     return keys
 end
@@ -1088,9 +1092,9 @@ function addon.CreateShopSection(panel, width)
     section.allQueues:Hide()
     UI.SetTooltip(section.allQueues, function(tooltip)
         tooltip:AddLine("All queues", 1, 1, 1)
-        tooltip:AddLine("Buy for your other characters' queues too, from this character. Each item says whose queue it's for; mail them over after.", 0.8, 0.8, 0.8, true)
-        tooltip:AddLine("Ticked: every character's queue. Unticked: just this character's.", 0.8, 0.8, 0.8, true)
-        tooltip:AddLine("A click is for now: it goes back to your setting (Settings > Buy next for) once the list is bought.", 0.6, 0.6, 0.6, true)
+        addon:Explain(tooltip, "Buy for your other characters' queues too, from this character. Each item says whose queue it's for; mail them over after.", 0.8, 0.8, 0.8, true)
+        addon:Explain(tooltip, "Ticked: every character's queue. Unticked: just this character's.", 0.8, 0.8, 0.8, true)
+        addon:Explain(tooltip, "A click is for now: it goes back to your setting (Settings > Buy next for) once the list is bought.", 0.6, 0.6, 0.6, true)
     end, "ANCHOR_TOP")
     section.lines = {}
     for i = 1, LINES do section.lines[i] = Line(i) end
@@ -1280,12 +1284,18 @@ function addon.UpdateShopSection()
     if nextEntry then
         section.button:SetPoint("TOPLEFT", 10, -(y + 4))
         y = y + 4 + 28
-        section.hint:SetText(KeyText() and ("or press " .. KeyText()) or "set a key in Keybindings > Goldsmith")
-        section.hint:ClearAllPoints()
-        section.hint:SetPoint("TOPLEFT", 10, -(y + 4))
-        section.hint:SetPoint("RIGHT", -10, 0)
-        section.hint:Show()
-        y = y + 4 + 14
+        -- "or press F" with a key; nothing without one: setting a key is in
+        -- the button's hover (declutter S14, user 2026-12-26)
+        if KeyText() then
+            section.hint:SetText("or press " .. KeyText())
+            section.hint:ClearAllPoints()
+            section.hint:SetPoint("TOPLEFT", 10, -(y + 4))
+            section.hint:SetPoint("RIGHT", -10, 0)
+            section.hint:Show()
+            y = y + 4 + 14
+        else
+            section.hint:Hide()
+        end
         section.button:Show()
     else
         section.button:Hide()

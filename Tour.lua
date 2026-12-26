@@ -53,7 +53,8 @@ local SHARED_KEYS = {
 -- false = not set.
 local TOUR_UI = {
     profession = "All", range = "30d", craftsShow = "all", craftsGear = false, craftsOnlyMine = false, craftsSkillUp = false,
-    craftsConcentration = true, historyKind = false, historyCharacter = false, planMixOpen = true,
+    craftsConcentration = true, historyKind = false, historyCharacter = false, historyFrom = false, historyTo = false,
+    planMixOpen = true,
     itemsInBags = false, itemsCheap = false,
 }
 local savedUI -- the player's values of those, while the tour runs

@@ -19,7 +19,11 @@ local UI = addon.UI
 
 local WIDTH = 860
 local GAP = 12
-local TILE_WIDTH = (WIDTH - 3 * GAP) / 4
+-- Profit on sales, Queue, Gold in stock, and Concentration on retail
+-- (user, 2026-12-25: the top shows what to act on or progress; Sales went
+-- to Stats, and Forever's Last AH scan tile went, the top right says it)
+local TILE_COUNT = addon.isForever and 3 or 4
+local TILE_WIDTH = (WIDTH - (TILE_COUNT - 1) * GAP) / TILE_COUNT
 local MIDDLE_TOP = -(76 + GAP)
 -- Tall enough for five Do this next cards and the other characters line:
 -- the fifth (Cheap materials) didn't fit, so Profit by profession gave up
@@ -45,7 +49,9 @@ local PROFESSION_LEFT = 190
 local CHARTS = {
     { key = "profit", title = "Profit by day" },
     { key = "gold", title = "Total gold" },
-    { key = "perHour", title = "Gold per hour" },
+    -- Gold per hour went (user, 2026-12-25: not used, and no way to tell
+    -- how accurate it is). Stats keeps the lifetime figure; a timer you
+    -- start and stop is on the Idea Board.
 }
 
 local Money, Signed = function(c) return addon:FormatMoney(c) end, function(c) return addon:FormatSignedMoney(c) end
@@ -122,67 +128,132 @@ local function AddScopeLine(tooltip, prof)
     end
 end
 
-local function FillProfitTile(tile, s, prof)
+local function FillProfitTile(tile, s, prof, range)
     local scope = ScopeText(prof)
     local note = s.margin and string.format("%.0f%% margin, %s", s.margin, scope or "all characters")
         or (s.sales > 0 and "cost unknown" or "no sales yet")
     if not s.margin and scope then note = scope .. ", " .. note end
     tile:Set("Profit on sales", Signed(s.profit), addon:MoneyColor(s.profit), note)
+    -- Click to fix what's left out: History with only those sales
+    tile.onClick = s.unknownSales > 0 and function() addon:OpenHistory({ noCost = true }) end or nil
     tile.tooltip = function(tooltip)
         tooltip:AddLine("Profit on sales", 1, 1, 1)
         tooltip:AddLine("All your characters.", 0.6, 0.6, 0.6)
         AddScopeLine(tooltip, prof)
+        -- A gap between the title and the numbers, on all three tiles
+        -- (user, 2026-12-25)
+        tooltip:AddLine(" ")
         tooltip:AddDoubleLine("Sales", Money(s.sales), 0.8, 0.8, 0.8, 1, 1, 1)
         tooltip:AddDoubleLine("What the items sold cost you", "-" .. Money(s.soldCost), 0.8, 0.8, 0.8, 1, 1, 1)
         tooltip:AddDoubleLine("AH deposits", "-" .. Money(s.deposits), 0.8, 0.8, 0.8, 1, 1, 1)
+        -- How it's going: the same span just before (user, 2026-12-25: the
+        -- top shows progress)
+        local before = addon:GetPreviousProfit(prof, range)
+        if before and before.sales > 0 then
+            tooltip:AddLine(" ")
+            tooltip:AddDoubleLine(before.days == 1 and "Yesterday" or string.format("The %d days before", before.days),
+                Signed(before.profit), 0.8, 0.8, 0.8, addon:Color(addon:MoneyColor(before.profit)))
+        end
         -- Named, newest first: "1 sale without cost data left out" didn't
         -- say which one, and History can't filter for it (user, 2026-11-27)
+        -- The count always (the profit is short of them); which ones with
+        -- Ctrl (user, 2026-12-25: the list was "an eye sore")
         if s.unknownSales > 0 then
-            tooltip:AddLine(string.format("%d sale%s left out, no cost known:", s.unknownSales,
-                s.unknownSales == 1 and "" or "s"), 1, 0.6, 0.2, true)
-            local names, shownMax = s.unknownNames or {}, 5
-            for i = #names, math.max(1, #names - shownMax + 1), -1 do
-                local n = s.unknownCounts[names[i]] or 1
-                tooltip:AddLine("  " .. names[i] .. (n > 1 and (" x" .. n) or ""), 1, 1, 1)
-            end
-            if #names > shownMax then
-                tooltip:AddLine(string.format("  +%d more", #names - shownMax), 0.6, 0.6, 0.6)
+            local named = addon:ExplanationsShown()
+            tooltip:AddLine(string.format("%d sale%s left out, no cost known%s", s.unknownSales,
+                s.unknownSales == 1 and "" or "s", named and ":" or ""), 1, 0.6, 0.2, true)
+            if named then
+                local names, shownMax = s.unknownNames or {}, 5
+                for i = #names, math.max(1, #names - shownMax + 1), -1 do
+                    local n = s.unknownCounts[names[i]] or 1
+                    tooltip:AddLine("  " .. names[i] .. (n > 1 and (" x" .. n) or ""), 1, 1, 1)
+                end
+                if #names > shownMax then
+                    tooltip:AddLine(string.format("  +%d more", #names - shownMax), 0.6, 0.6, 0.6)
+                end
             end
             addon:Explain(tooltip, (s.unknownSales == 1 and "If it was loot, right-click it"
                 or "If one was loot, right-click it") .. " in History and mark it free.")
         end
+        if s.unknownSales > 0 then
+            addon:ClickHint(tooltip, s.unknownSales == 1 and "Click to fix it in History." or "Click to fix them in History.")
+        end
         if s.estimated then
             addon:Explain(tooltip, "Some older sales use today's cost estimate.", 0.6, 0.6, 0.6, true)
+        end
+        if (s.lootSales or 0) > 0 then
+            addon:Explain(tooltip, string.format("%d sale%s of loot count as costing nothing: no recipe of yours makes %s and Goldsmith never saw you buy %s.",
+                s.lootSales, s.lootSales == 1 and "" or "s", s.lootSales == 1 and "it" or "them", s.lootSales == 1 and "it" or "them"), 0.6, 0.6, 0.6, true)
         end
     end
 end
 
-local function FillSalesTile(tile, s, prof)
-    local scope = ScopeText(prof)
-    -- Filtered, just the profession: "Cooking only, after the AH c..." ran
-    -- off the tile (user, 2026-11-10); the hover says it's after the cut
-    tile:Set("Sales", Money(s.sales), "text", scope or "after the AH cut, all characters")
+-- The queue of the character you're on, as its tab totals it: the work
+-- you're in the middle of. Click opens the Queue tab.
+local QUEUE_TILE_ROWS = 6
+local function FillQueueTile(tile)
+    local q = addon:BuildQueue(addon.charKey)
+    local crafts, rows = 0, {}
+    for _, row in ipairs(q.rows) do
+        if not row.entry.stockID and row.plan and (row.plan.crafts or 0) > 0 then
+            crafts = crafts + row.plan.crafts
+            table.insert(rows, row)
+        end
+    end
+    local label = "Queue, " .. MyName()
+    local spend = q.spend or 0
+    if crafts == 0 then
+        tile:Set(label, "-", "muted", #q.rows > 0 and "only things to buy" or "nothing queued")
+    else
+        -- ROI beside the profit, as the Queue tab works it out (user,
+        -- 2026-12-25). Four tiles (retail) leave no room for what to buy:
+        -- the hover has it.
+        local roi = (q.cost or 0) > 0 and (addon:RoiText(q.profit / q.cost * 100) .. " ROI") or nil
+        local parts = { string.format("%d craft%s", crafts, crafts == 1 and "" or "s") }
+        if TILE_COUNT < 4 then
+            table.insert(parts, spend > 0 and (Money(spend) .. " to buy") or "nothing to buy")
+        end
+        -- A soft green (red at a loss), as ROI is in hovers
+        tile:Set(label, Signed(q.profit), addon:MoneyColor(q.profit), table.concat(parts, ", "), nil, roi,
+            q.profit >= 0 and { 0.37, 0.81, 0.48 } or { addon:Color("loss") })
+    end
     tile.tooltip = function(tooltip)
-        tooltip:AddLine("Sales", 1, 1, 1)
-        tooltip:AddLine("All your characters, after the AH cut.", 0.6, 0.6, 0.6)
-        AddScopeLine(tooltip, prof)
-        tooltip:AddDoubleLine("Spent on purchases", Money(s.spent), 0.8, 0.8, 0.8, 1, 1, 1)
-        addon:Explain(tooltip, "Materials you still hold aren't a loss until they're used or sold.", 0.6, 0.6, 0.6, true)
+        tooltip:AddLine(label, 1, 1, 1)
+        if #rows == 0 then
+            tooltip:AddLine("Add crafts from the Crafts tab or Do this next.", 0.6, 0.6, 0.6, true)
+        else
+            tooltip:AddLine(" ")
+        end
+        for i = 1, math.min(#rows, QUEUE_TILE_ROWS) do
+            local row = rows[i]
+            local profit = not row.plan.stock and row.plan.profit
+            tooltip:AddDoubleLine(string.format("%s x%d", addon:QueueRowName(row), row.plan.crafts),
+                profit and Signed(profit) or "-", 0.9, 0.9, 0.9, addon:Color(profit and addon:MoneyColor(profit) or "dim"))
+        end
+        if #rows > QUEUE_TILE_ROWS then
+            tooltip:AddLine(string.format("and %d more", #rows - QUEUE_TILE_ROWS), 0.6, 0.6, 0.6)
+        end
+        if spend > 0 then
+            tooltip:AddLine(" ")
+            tooltip:AddDoubleLine("To buy on the AH", Money(spend), 0.8, 0.8, 0.8, 1, 1, 1)
+        end
+        addon:ClickHint(tooltip, "Click to open the Queue tab.")
     end
 end
 
 local function FillStockTile(tile, stock, prof)
-    -- Say which profession is counted, so a filtered total isn't mistaken
-    -- for everything
-    local scope = prof == "All" and "All professions" or (addon:ProfessionIconText(prof) .. prof .. " only")
+    -- A filtered total keeps its profession's icon, so it isn't mistaken
+    -- for everything. "All professions, 10 items held..." didn't fit the
+    -- tile (user, 2026-12-25), and the filter at the top already says it.
+    local scope = prof == "All" and "" or addon:ProfessionIconText(prof)
     local held = #stock.heldLong
     if held > 0 then
         tile:Set("Gold in stock", Money(stock.value), "text",
-            string.format("%s, %d item%s held %d+ days", scope, held, held == 1 and "" or "s",
+            string.format("%s%d item%s held %d+ days", scope, held, held == 1 and "" or "s",
                 addon:Setting("heldDays")), "warning")
     else
         tile:Set("Gold in stock", Money(stock.value), "text",
-            #stock.items > 0 and (scope .. ", all characters")
+            #stock.items > 0 and (prof == "All" and "all characters" or (scope .. prof .. " only"))
                 or next(GoldsmithDB.recipes) == nil and "open your professions to start tracking"
                 or "nothing in stock yet")
     end
@@ -192,22 +263,29 @@ local function FillStockTile(tile, stock, prof)
             tooltip:AddLine("Only " .. prof .. " items. Pick All professions at the top to see everything.", 1, 0.82, 0, true)
         end
         addon:Explain(tooltip, "What it sells for now: today's AH price after the 5% cut. No AH price: what it cost you.", 0.6, 0.6, 0.6, true)
-        for i = 1, math.min(#stock.items, 8) do
+        if #stock.items > 0 then tooltip:AddLine(" ") end
+        -- The 5 worth most (user, 2026-12-25: 8 was long); the Items tab
+        -- has the rest
+        local shown = 5
+        for i = 1, math.min(#stock.items, shown) do
             local item = stock.items[i]
             tooltip:AddDoubleLine(string.format("%s x%d", item.name, item.count), Money(item.value),
                 0.9, 0.9, 0.9, 1, 1, 1)
         end
-        if #stock.items > 8 then
-            tooltip:AddLine(string.format("and %d more", #stock.items - 8), 0.6, 0.6, 0.6)
+        if #stock.items > shown then
+            tooltip:AddLine(string.format("and %d more", #stock.items - shown), 0.6, 0.6, 0.6)
         end
         if held > 0 then
             tooltip:AddLine(" ")
             tooltip:AddLine(string.format("Held %d+ days", addon:Setting("heldDays")), 1, 0.6, 0.2)
-            for i = 1, math.min(held, 6) do
+            for i = 1, math.min(held, shown) do
                 local item = stock.heldLong[i]
                 local days = math.floor((time() - item.heldSince) / 86400)
                 tooltip:AddDoubleLine(string.format("%s x%d", item.name, item.count),
                     string.format("%d days", days), 0.9, 0.9, 0.9, 1, 0.6, 0.2)
+            end
+            if held > shown then
+                tooltip:AddLine(string.format("and %d more", held - shown), 0.6, 0.6, 0.6)
             end
         end
         addon:ClickHint(tooltip, "Click to see everything you hold.")
@@ -217,16 +295,6 @@ end
 -- The character you're on (each profession's own: they don't add up, so
 -- two read "450 · 800"); every character is in the hover
 local function FillConcentrationTile(tile, conc)
-    -- Forever has no concentration: the last AH scan instead
-    if addon.isForever then
-        local last = addon:GetOwnScanTime()
-        local mins = last and math.floor((time() - last) / 60)
-        tile:Set("Last AH scan", last and (mins < 1 and "just now" or mins < 60 and (mins .. " min ago")
-            or (math.floor(mins / 60) .. " h ago")) or "-",
-            last and (mins < 60 and "text" or "muted") or "muted", last and "your own scan, this realm" or "open the AH to scan it")
-        tile.tooltip = nil
-        return
-    end
     local label = "Concentration, " .. MyName()
     if #conc.rows == 0 then
         tile:Set(label, "-", "muted", "open each profession once to load it")
@@ -391,7 +459,7 @@ local function CooldownAction(prof)
         detail = table.concat(parts, "\n"),
         tooltip = function(tooltip)
             tooltip:AddLine(addon:CooldownsLabel() .. " ready", 1, 1, 1)
-            tooltip:AddLine("Crafts with a cooldown that can be made now and are worth it (the same rules as Best crafts). A cooldown not used is lost.",
+            addon:Explain(tooltip, "Crafts with a cooldown that can be made now and are worth it (the same rules as Best crafts). A cooldown not used is lost.",
                 0.6, 0.6, 0.6, true)
             for _, c in ipairs(crafts) do
                 tooltip:AddDoubleLine(string.format("%dx %s%s", c.crafts,
@@ -443,7 +511,7 @@ local function CraftsAction(crafts, prof)
         detail = table.concat(parts, "\n"),
         tooltip = function(tooltip)
             tooltip:AddLine("Best crafts right now", 1, 1, 1)
-            addon:Explain(tooltip, string.format("Current-expansion crafts with %d%%+ ROI (Settings) that sell at least once a day, with every cost known. A craft drops off once made and comes back when all have sold.",
+            addon:Explain(tooltip, string.format((addon.isForever and "Crafts" or "Current-expansion crafts") .. " with %d%%+ ROI (Settings) that sell at least once a day, with every cost known. A craft drops off once made and comes back when all have sold.",
                 addon:Setting("minROI")), 0.6, 0.6, 0.6, true)
             -- Short of gold (FitToGold): the order and what waits
             addon:AddGoldWaiting(tooltip, crafts[1].charKey)
@@ -452,14 +520,15 @@ local function CraftsAction(crafts, prof)
                 tooltip:AddLine(" ")
                 tooltip:AddLine(ItemText(c.itemID, c.recipe.outputName, c.row.tier, c.row.tierCount)
                     .. OnWho(c.charKey), 1, 0.82, 0)
-                tooltip:AddDoubleLine("Profit each", string.format("%s (%.0f%% ROI)", Signed(c.profit), c.margin or 0),
+                tooltip:AddDoubleLine("Profit each", string.format("%s (%s ROI)", Signed(c.profit), addon:RoiText(c.margin or 0)),
                     0.8, 0.8, 0.8, 0.37, 0.81, 0.48)
                 -- What to expect before crafting: how many, the gold, and
                 -- why that many (your batches' pace)
                 if c.make and c.make > 0 then
                     tooltip:AddDoubleLine("Make", string.format("%d: about %s", c.make, Signed(c.profit * c.make)),
                         0.8, 0.8, 0.8, 0.37, 0.81, 0.48)
-                    if c.makeReason then tooltip:AddLine("    " .. c.makeReason, 0.6, 0.6, 0.6, true) end
+                    -- Why that many: read once, then known (user, 2026-12-25)
+                    if c.makeReason then addon:Explain(tooltip, "    " .. c.makeReason, 0.6, 0.6, 0.6, true) end
                 end
                 if c.demand then
                     local r, g, b = addon:Color(addon:DemandColor(c.demand, c.itemID))
@@ -516,12 +585,29 @@ local function TryAction(crafts, prof)
             tooltip:AddLine("Worth a try", 1, 1, 1)
             addon:Explain(tooltip, "Crafts that make a profit but haven't shown they sell yet. Make one or two and list them. One that sells within 2 listings at your Worth crafting ROI moves to Best crafts. Slow sales, cheap sales or none take it off this list for 2 weeks.",
                 0.6, 0.6, 0.6, true)
+            -- Why each isn't a Best craft yet, said once for all the crafts
+            -- it's true of: it was repeated under each piece of gear (user,
+            -- 2026-12-25)
+            local whys, whyNames = {}, {}
             for _, c in ipairs(crafts) do
                 tooltip:AddLine(" ")
                 tooltip:AddLine(ItemText(c.itemID, c.recipe.outputName, c.row.tier, c.row.tierCount), 1, 0.82, 0)
-                tooltip:AddDoubleLine("Profit each", string.format("%s (%.0f%% ROI)", Signed(c.profit), c.margin or 0),
+                tooltip:AddDoubleLine("Profit each", string.format("%s (%s ROI)", Signed(c.profit), addon:RoiText(c.margin or 0)),
                     0.8, 0.8, 0.8, 0.37, 0.81, 0.48)
-                tooltip:AddLine("    " .. c.why, 0.6, 0.6, 0.6, true)
+                local demand = c.row.demand or addon:GetDemand(c.itemID, c.recipe.outputName)
+                if demand then
+                    local r, g, b = addon:Color(addon:DemandColor(demand, c.itemID))
+                    tooltip:AddDoubleLine("Sold per day", addon:FormatDemand(demand), 0.8, 0.8, 0.8, r, g, b)
+                end
+                if c.why then
+                    if not whyNames[c.why] then table.insert(whys, c.why) whyNames[c.why] = {} end
+                    table.insert(whyNames[c.why], c.recipe.outputName)
+                end
+            end
+            for _, why in ipairs(whys) do
+                tooltip:AddLine(" ")
+                local names = whyNames[why]
+                tooltip:AddLine((#names < #crafts and (table.concat(names, ", ") .. ": ") or "") .. why, 0.8, 0.8, 0.8, true)
             end
             tooltip:AddLine(" ")
             addon:ClickHint(tooltip, "Click to see these in Crafts.")
@@ -565,7 +651,7 @@ local function SalvageAction(prof)
                 0.6, 0.6, 0.6, true)
             for _, r in ipairs(rows) do
                 tooltip:AddDoubleLine(r.recipe.outputName .. OnWho(r.charKey),
-                    string.format("%s (%.0f%% ROI)", Signed(r.info.profit), r.info.margin), 0.9, 0.9, 0.9, 0.37, 0.81, 0.48)
+                    string.format("%s (%s ROI)", Signed(r.info.profit), addon:RoiText(r.info.margin)), 0.9, 0.9, 0.9, 0.37, 0.81, 0.48)
             end
             tooltip:AddLine(" ")
             addon:ClickHint(tooltip, "Click to see these in Crafts.")
@@ -613,9 +699,12 @@ local function DealsAction(prof)
     local deals, earliest, minDays = addon:GetDeals(prof)
     local cheap, all = {}, {}
     local threshold = -addon:Setting("dealPercent") / 100
-    -- Not what you'd make for less than today's price (as on the Items list)
+    -- Not what you'd make for less than today's price (as on the Items list),
+    -- nor one hidden with Not this. Its own key ("deal:" and the item):
+    -- hiding Gold Bar as a cheap material mustn't hide crafting it.
+    local function DealKey(d) return "deal:" .. d.itemID end
     for _, d in ipairs(deals) do
-        if d.diff <= threshold then
+        if d.diff <= threshold and not addon:IsSnoozed(DealKey(d)) then
             local make = addon:MakeUnitCost(d.itemID, d.name)
             if not (make and d.now and make < d.now) then table.insert(all, d) end
         end
@@ -637,6 +726,11 @@ local function DealsAction(prof)
         if addon:UsedAnythingLately() and #all > 0 then return nil end
         cheap = all
     end
+    -- Waiting on history only while there's too little of it: with weeks
+    -- saved and nothing to show (every material filtered out, or no price
+    -- now) it said "Appear after 5 days... History started Nov 04" (2026-12-25)
+    local young = not earliest or earliest > date("%Y-%m-%d", time() - minDays * 86400)
+    if #deals == 0 and not young then return nil end
     if #deals == 0 then
         return {
             title = "Cheap materials today",
@@ -649,27 +743,45 @@ local function DealsAction(prof)
     -- One per line like the other cards; two, since three on one line
     -- wrapped mid-name and three lines don't fit as the fifth card
     -- (user, 2026-10-29). The hover lists more.
-    local parts = {}
+    local parts, items = {}, {}
     for i = 1, math.min(#cheap, 2) do
+        -- Not this hides one for a day, like the other cards (user,
+        -- 2026-12-25: "its the only one we can't")
+        table.insert(items, { itemID = DealKey(cheap[i]), name = cheap[i].name })
         -- With its quality icon: two qualities of one material read as the
         -- same item twice without it (Void-Tempered Hide, user 2026-10-15)
         table.insert(parts, string.format("%s   %s", ItemText(cheap[i].itemID, cheap[i].name),
             addon:Colorize(string.format("%.0f%% below usual", -cheap[i].diff * 100), "profit")))
     end
     return {
+        items = items,
         title = "Cheap materials today",
         detail = table.concat(parts, "\n"),
         tooltip = function(tooltip)
-            tooltip:AddLine("Cheap materials today", 1, 1, 1)
-            addon:Explain(tooltip, string.format("%d%% or more below their usual price (Settings > Cheap materials)%s",
-                addon:Setting("dealPercent"), buys and ", only ones your crafts used in the last 30 days" or ""), 0.6, 0.6, 0.6, true)
+            -- In columns: how cheap, how much you use and how much you have,
+            -- so you can tell whether to stock up (user, 2026-12-25: "a bit
+            -- of an eye sore"). The prices with Ctrl.
+            local prices = addon:ExplanationsShown()
+            local columns = prices and { "Below", "Now", "Usual", "You use", "Have" } or { "Below", "You use", "Have" }
+            local rows = {}
             for i = 1, math.min(#cheap, 8) do
                 local d = cheap[i]
-                local rate = perWeek[d] and ("  · you use " .. (addon:FormatBuyRate(perWeek[d]))) or ""
-                tooltip:AddDoubleLine(ItemText(d.itemID, d.name), string.format("%.0f%%  %s (usually %s)%s", d.diff * 100, Money(d.now), Money(d.usual), rate),
-                    0.9, 0.9, 0.9, 0.37, 0.81, 0.48)
+                local use, useColor = addon:FormatBuyRate(perWeek[d])
+                local have = addon:GetHeld(d.itemID)
+                local cells = { { string.format("%.0f%%", -d.diff * 100), 0.37, 0.81, 0.48 } }
+                if prices then
+                    table.insert(cells, { Money(d.now), 1, 1, 1 })
+                    table.insert(cells, { Money(d.usual), 0.8, 0.8, 0.8 })
+                end
+                local r, g, b = addon:Color(useColor)
+                table.insert(cells, { use, r, g, b })
+                table.insert(cells, have > 0 and { tostring(have), 1, 1, 1 } or { "-", addon:Color("dim") })
+                table.insert(rows, { left = ItemText(d.itemID, d.name), 0.9, 0.9, 0.9, cells = cells })
             end
-            addon:ClickHint(tooltip, "Click to see them on the Items tab: what you have, what they're used in, price history.")
+            UI.TooltipTable(tooltip, "Cheap materials today", columns, rows)
+            addon:Explain(tooltip, string.format("%d%% or more below their usual price (Settings > Cheap materials)%s. You use: a week, from your crafts.",
+                addon:Setting("dealPercent"), buys and ", only ones your crafts used in the last 30 days" or ""), 0.6, 0.6, 0.6, true)
+            addon:ClickHint(tooltip, "Click to see them on the Items tab.")
         end,
         onClick = function() addon:OpenItems({ cheap = true }) end,
     }
@@ -934,7 +1046,7 @@ local function CreateGoal(parent)
         local goal = Goal()
         if not goal then
             tooltip:AddLine("Set a gold goal", 1, 1, 1)
-            tooltip:AddLine("How much gold you want to make, counted from when you set it, across all your "
+            addon:Explain(tooltip, "How much gold you want to make, counted from when you set it, across all your "
                 .. "characters" .. addon:AndWarband() .. ". The chart shows it as a line once you're halfway.",
                 0.6, 0.6, 0.6, true)
             addon:ClickHint(tooltip, "Click to set one.")
@@ -1024,28 +1136,6 @@ local function ChartData(key, state)
         local subtitle = "all characters" .. addon:AndWarband(" and warband bank") .. ", now " .. Money(now)
         return points, subtitle, "line",
             recorded < 2 and "Your total gold is saved each day you play. The line starts tomorrow."
-    else
-        local data = addon:GetRollingGoldPerHour(state.profession, days)
-        local points, latest = {}, nil
-        for _, d in ipairs(data) do
-            if d.perHour then latest = d end
-            table.insert(points, { value = d.perHour or 0, day = d.day, tooltip = function(tooltip)
-                tooltip:AddLine(ShortDay(d.day) .. ", 7 days to then", 1, 1, 1)
-                if d.perHour then
-                    tooltip:AddDoubleLine("Gold per hour", Signed(d.perHour) .. "/h", 0.8, 0.8, 0.8, 1, 1, 1)
-                end
-                tooltip:AddDoubleLine("Profit", Signed(d.profit), 0.8, 0.8, 0.8, 1, 1, 1)
-                tooltip:AddDoubleLine("Goldmaking time", string.format("%dh %02dm",
-                    math.floor(d.seconds / 3600), math.floor(d.seconds % 3600 / 60)), 0.8, 0.8, 0.8, 1, 1, 1)
-                addon:Explain(tooltip, "Profit over the time a profession, the AH, the mailbox, a vendor or the bank was open, short walks between them included."
-                    .. (state.profession ~= "All" and " Time counts every profession." or ""), 0.6, 0.6, 0.6, true)
-                addon:Explain(tooltip, "Averaged over 7 days: sales come in days after the crafting.", 0.6, 0.6, 0.6, true)
-            end })
-        end
-        local subtitle = "per hour of goldmaking, 7-day average"
-        if latest then subtitle = subtitle .. ", now " .. Signed(latest.perHour) .. "/h" end
-        return points, subtitle, "bar", not latest
-            and "Counts time with a profession, the AH, the mailbox, a vendor or the bank open. It fills in as you make gold."
     end
 end
 
@@ -1074,7 +1164,7 @@ local function CreateProfessionCell(parent, i)
     UI.SetTooltip(cell, function(tooltip)
         if not cell.item then return end
         tooltip:AddLine(addon:ProfessionIconText(cell.item.profession) .. cell.item.profession, 1, 1, 1)
-        tooltip:AddLine("All your characters, in the dates picked at the top.", 0.6, 0.6, 0.6, true)
+        addon:Explain(tooltip, "All your characters, in the dates picked at the top.", 0.6, 0.6, 0.6, true)
         tooltip:AddDoubleLine("Profit on sales", Signed(cell.item.profit), 0.8, 0.8, 0.8, 1, 1, 1)
         tooltip:AddDoubleLine("Sales", Money(cell.item.sales), 0.8, 0.8, 0.8, 1, 1, 1)
         if cell.share then
@@ -1256,17 +1346,24 @@ local function Create(parent)
     local view = {}
 
     view.tiles = {}
-    for i = 1, 4 do
+    for i = 1, TILE_COUNT do
         local tile = UI.StatTile(parent, i == 4 and "highlight" or "panel")
         tile:SetWidth(TILE_WIDTH)
         tile:SetPoint("TOPLEFT", (i - 1) * (TILE_WIDTH + GAP), 0)
         view.tiles[i] = tile
-        -- Gold in stock opens what you hold on the Items tab
-        if i == 3 then
-            tile:SetScript("OnMouseUp", function(_, button)
-                if button == "LeftButton" then addon:OpenItems({ inBags = true }) end
+        -- Queue opens its tab; Gold in stock, what you hold on the Items
+        -- tab; Profit on sales, the sales it leaves out (tile.onClick, set
+        -- only while there are some)
+        if i <= 3 then
+            tile:SetScript("OnMouseUp", function(self, button)
+                if button ~= "LeftButton" then return end
+                if i == 1 then
+                    if self.onClick then self.onClick() end
+                elseif i == 2 then addon:ShowTab("queue") else addon:OpenItems({ inBags = true }) end
             end)
-            tile:HookScript("OnEnter", function(self) self:SetBackdropBorderColor(addon:Color("gold")) end)
+            tile:HookScript("OnEnter", function(self)
+                if i ~= 1 or self.onClick then self:SetBackdropBorderColor(addon:Color("gold")) end
+            end)
             tile:HookScript("OnLeave", function(self) self:SetBackdropBorderColor(addon:Color("border")) end)
         end
     end
@@ -1393,16 +1490,18 @@ local function Refresh(view, state)
     loading:Begin(view.professionsPanel)
 
     local summary = addon:GetSummary(prof, range)
-    FillProfitTile(view.tiles[1], summary, prof)
-    FillSalesTile(view.tiles[2], summary, prof)
+    FillProfitTile(view.tiles[1], summary, prof, range)
     loading:Done(view.tiles[1])
+    FillQueueTile(view.tiles[2])
     loading:Done(view.tiles[2])
     local stock = addon:GetStockValue(prof)
     FillStockTile(view.tiles[3], stock, prof)
     loading:Done(view.tiles[3])
     local conc = addon:GetConcentrationOverview(prof)
-    FillConcentrationTile(view.tiles[4], conc)
-    loading:Done(view.tiles[4])
+    if view.tiles[4] then
+        FillConcentrationTile(view.tiles[4], conc)
+        loading:Done(view.tiles[4])
+    end
 
     -- Getting started, until it's closed
     local inSetup, allDone = false, false
@@ -1576,7 +1675,6 @@ local function Legend()
         { "click", "a suggestion: its plan" },
         { "right", "a suggestion: queue it" },
         { "click", "other characters: their to-do lists" },
-        { "hover", ": details" },
         { "ctrl", "in a hover: explain" },
     }
 end

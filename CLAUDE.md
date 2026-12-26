@@ -19,6 +19,7 @@ The developer plays and tests mostly on **Forever**. Assume Forever for question
 - **Never freeze the game.** Slow work runs in frame-budgeted pieces (`addon:Yield()`) with a visible "Loading..." state, even if slower overall.
 - **Short UI text.** Shortest clear wording, lists one item per line, show the number the player acts on.
 - Buy next is the shopping path; don't promote Auctionator (Send to Auctionator is a hidden opt-in).
+- Hold Ctrl (`addon:Explain`) is for long hovers and ones explaining many numbers. A hover whose explanation is a line or two (a button, a filter, a panel) shows it directly.
 - Tooltips: decide what Goldsmith shows by whether another addon *actually* shows that line, not by whether it's installed.
 - Never wrap or replace Blizzard chat functions (`ChatFrame.AddMessage`): chat carries secret values and it taints chat. Check `issecretvalue` before indexing any game string.
 - Don't parse localized game text by English word order (German clients broke on that).

@@ -1,0 +1,45 @@
+-- Queue tab declutter (user, 2026-12-26): the Crafts column starts hidden
+-- (S11), and the row hover has one line when To make and Crafts match (S13).
+local bench = dofile(BENCH_DIR .. "bench.lua")
+local db = bench.LoadSaved()
+db.queues = {}
+db.ui2 = db.ui2 or {}
+db.ui2.hiddenColumns = nil
+local addon = bench.Login("Mysticmead", { db = db })
+local queueID = GoldsmithDB.recipes[57224] and 57224 or next(GoldsmithDB.recipes)
+addon:AddToQueue(addon.charKey, queueID, 1)
+addon:ToggleWindow()
+addon:ShowTab("queue")
+bench.Advance(5)
+local view = addon:GetTabScreen("queue").view
+local list = view.list
+local function Shown(key) local c = list.headerCells[key] return c ~= nil and c:IsShown() end
+bench.Check("Make column", Shown("make"))
+bench.Check("no Crafts column", not Shown("crafts"))
+for _, child in ipairs({ list:GetChildren() }) do child:SetHeight(600) end
+list:Update()
+local row
+for _, r in ipairs(list.rows) do if not row and r:IsShown() and r.data and r.data.plan then row = r end end
+bench.Check("a queued craft (what this tests)", row ~= nil)
+if row then
+    local lines = {}
+    GameTooltip.AddDoubleLine = function(_, l, r) table.insert(lines, tostring(l) .. " " .. tostring(r)) end
+    GameTooltip.AddLine = function(_, text) table.insert(lines, tostring(text)) end
+    GameTooltip.NumLines = function() return #lines end
+    local plan = row.data.plan
+    local same = plan.crafts == row.data.remaining and math.abs(plan.expectedOutput - plan.crafts) < 0.05
+    row:GetScript("OnEnter")(row)
+    local text = table.concat(lines, "\n")
+    bench.Has("To make", text, "To make ", true)
+    if same then
+        bench.HasNot("matching: no Crafts line", text, "\nCrafts ", true)
+    else
+        bench.Has("differs: Crafts line", text, "\nCrafts ", true)
+    end
+    -- Multicraft: the Crafts line comes back
+    plan.expectedOutput = plan.crafts + 0.4
+    lines = {}
+    row:GetScript("OnEnter")(row)
+    bench.Has("multicraft: Crafts line", table.concat(lines, "\n"), "about " .. string.format("%.1f", plan.crafts + 0.4) .. " made", true)
+end
+bench.Done()

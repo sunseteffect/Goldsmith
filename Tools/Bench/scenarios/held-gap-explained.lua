@@ -56,9 +56,29 @@ bench.Has("queue footer: why", screen, "You paid " .. addon:FormatMoney(gap or 0
 addon:OpenCraftPlan(GoldsmithDB.recipes[FLAMES], { tier = 2, concentrate = true }, MADDOXYNN, 2, "queue")
 bench.Advance(2)
 screen = bench.Screen()
--- A loss too ("-17% ROI · -91.69g"): Flames turned to one as prices moved
-bench.Has("plan: profit at today's prices", screen, "%-?%d+%% ROI · [%+%-][%d,%.]+g at today's prices", false)
-bench.Has("plan: why", screen, "You paid [%d,%.]+g more for Petrified Root", false)
+-- Since 2026-12-26 (declutter S6): the profit with a * and the ROI in
+-- sight; today's prices and why in the profit's hover
+local function FindPlan()
+    for _, line in ipairs(screen) do if line:find("%*$") then return line end end
+end
+bench.Check("plan: profit has a *", FindPlan() ~= nil, table.concat(screen, " | "))
+bench.HasNot("plan: today's prices not in sight", table.concat(screen, "\n"), "at today's prices", true)
+local lines = {}
+GameTooltip.AddDoubleLine = function(_, l, r) table.insert(lines, tostring(l) .. " " .. tostring(r)) end
+GameTooltip.AddLine = function(_, text) table.insert(lines, tostring(text)) end
+GameTooltip.NumLines = function() return #lines end
+local hovered = false
+local ps = addon:GetTabScreen("crafts").view.plan
+if ps and ps.profit and ps.profit.hover then
+    ps.profit.hover:GetScript("OnEnter")(ps.profit.hover)
+    hovered = true
+end
+bench.Check("plan: profit hover found", hovered)
+if hovered then
+    local text = table.concat(lines, "\n")
+    bench.Has("plan hover: profit at today's prices", text, "At today's prices [%+%-][%d,%.]+g", false)
+    bench.Has("plan hover: why", text, "You paid [%d,%.]+g more for Petrified Root", false)
+end
 
 -- Under the threshold (a few gold either way): nothing extra
 local small = { nodes = {}, cost = bench.Gold(100), marketCost = bench.Gold(95), revenue = bench.Gold(150) }

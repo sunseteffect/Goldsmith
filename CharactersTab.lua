@@ -4,11 +4,11 @@ local UI = addon.UI
 -- Characters tab
 --
 -- A card per character: professions and skill, concentration, when you
--- were last on it, an Exclude switch (the same as Settings > Characters),
--- and its to-do list: what "Do this next" suggests, split by who should do
+-- were last on it, and its to-do list: what "Do this next" suggests, split by who should do
 -- it (GetCharacterTodo). Excluded characters go to the bottom. Click a
--- to-do line to plan that craft; right-click a card to remove a character
--- you no longer have.
+-- to-do line to plan that craft; right-click a card to exclude a character
+-- (as Settings > Characters) or remove one you no longer have. No Exclude
+-- box on each card: ten boxes you'd use once (user, 2026-12-26).
 -- The header's profession filter applies to the to-do lists.
 
 local WIDTH = 860
@@ -65,6 +65,16 @@ local function TodoProfitText(item)
     return profit
 end
 
+-- How many of a to-do's item you hold: bags, banks, mail, AH listings
+local function HeldCount(item)
+    local itemID = item.itemID or item.recipe.outputItemID
+    if not itemID then return 0 end
+    local stored, listed = addon:GetHeldParts(itemID, item.row and item.row.tier or nil)
+    local mail = 0
+    for key in pairs(GoldsmithDB.inMail or {}) do mail = mail + addon:InMailCountFor(key, itemID) end
+    return (stored or 0) + (listed or 0) + mail
+end
+
 -- "1 cooldown ready", "2 cooldowns, next in 5h"; nil without any
 local function CooldownSummary(cooldowns)
     if not cooldowns or #cooldowns == 0 then return nil end
@@ -105,6 +115,8 @@ local function Concentration(key, profession)
     return current, max, minutesToFull
 end
 
+local SECONDARY = { Cooking = true, Fishing = true, ["First Aid"] = true, Archaeology = true }
+
 local function ClassColor(class)
     local color = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
     if color then return color.r, color.g, color.b end
@@ -125,8 +137,8 @@ local function ShowCardMenu(card)
     MenuUtil.CreateContextMenu(card, function(_, root)
         root:CreateTitle(c.name or key)
         root:CreateCheckbox("Exclude this character",
-            function() return not addon:IsCharacterIncluded(key) end,
-            function() addon:SetCharacterIncluded(key, not addon:IsCharacterIncluded(key)) end)
+            function() return addon:IsCharacterExcluded(key) end,
+            function() addon:SetCharacterIncluded(key, addon:IsCharacterExcluded(key)) end)
         if key ~= addon.charKey then
             root:CreateButton("Remove from Goldsmith...", function()
                 StaticPopup_Show("GOLDSMITH_REMOVE_CHARACTER", c.name or key, nil, key)
@@ -155,8 +167,8 @@ local function CreateTodoLine(card, i)
         if button == "RightButton" then
             -- A to-do's own menu: Not this (hide it for a day, as on the
             -- Overview), or Ignore for good, as on Crafts, without looking it
-            -- up there (user, 2026-10-16). Exclude is the card's checkbox
-            -- (user, 2026-10-10)
+            -- up there (user, 2026-10-16). Exclude is on the card's own
+            -- right-click menu
             local item = self.item
             if not (item and MenuUtil and MenuUtil.CreateContextMenu) then
                 ShowCardMenu(card)
@@ -202,6 +214,8 @@ local function CreateTodoLine(card, i)
         if not item then return end
         tooltip:AddLine(ItemText(item.itemID, item.recipe.outputName, item.row.tier, item.tierCount), 1, 1, 1)
         addon:AddItemDescription(tooltip, item.itemID or item.recipe.outputItemID)
+        -- A gap between the item and Goldsmith's lines (user, 2026-12-26)
+        tooltip:AddLine(" ")
         -- Its mix, and for a split (Insights.lua GetCharacterTodo) how the
         -- two lines go together
         if item.concentration and item.row.description then
@@ -218,9 +232,22 @@ local function CreateTodoLine(card, i)
         end
         tooltip:AddDoubleLine("Crafts", tostring(item.crafts), 0.8, 0.8, 0.8, 1, 1, 1)
         local made = item.made or item.quantity
-        tooltip:AddDoubleLine("Makes about", string.format(made % 1 == 0 and "%d" or "%.1f", made),
-            0.8, 0.8, 0.8, 1, 1, 1)
-        addon:Explain(tooltip, "The crafts times what each makes, with multicraft's extra items on average.")
+        -- Only when it differs from the crafts: Forever has no multicraft,
+        -- so "Crafts 1, Makes about 1" (user, 2026-12-26)
+        if math.abs(made - item.crafts) >= 0.05 then
+            tooltip:AddDoubleLine("Makes about", string.format(made % 1 == 0 and "%d" or "%.1f", made),
+                0.8, 0.8, 0.8, 1, 1, 1)
+            addon:Explain(tooltip, addon.isForever and "The crafts times what each makes."
+                or "The crafts times what each makes, with multicraft's extra items on average.")
+        end
+        -- What you hold already, only when some (user, 2026-12-26). Mostly
+        -- on cooldown and concentration crafts: the rest drop off the list
+        -- once made.
+        local have = HeldCount(item)
+        if have > 0 then
+            tooltip:AddDoubleLine("You have", tostring(have), 0.8, 0.8, 0.8, 1, 1, 1)
+            addon:Explain(tooltip, "On all your characters" .. addon:AndWarband() .. ", in the mail and listed on the AH.")
+        end
         tooltip:AddDoubleLine("Profit at today's prices", Signed(item.profit), 0.8, 0.8, 0.8, 0.37, 0.81, 0.48)
         addon:Explain(tooltip, "For all of them: the AH price after the 5% cut, minus what the materials sell for today. The queue counts what yours cost you.")
         local perPoint = item.concentration and item.row.concentrationValue
@@ -266,10 +293,12 @@ local function CreateTodoLine(card, i)
             addon:Explain(tooltip, "TSM: the share of TSM players' auctions that sell. A low rate means listings often sit.")
         end
         if item.cooldown then
-            tooltip:AddLine(item.cooldown.maxCharges
+            -- The row's yellow cd in front, so the two match up (user,
+            -- 2026-12-26: here, not on the profit line)
+            tooltip:AddLine(addon:Colorize("cd ", "gold") .. (item.cooldown.maxCharges
                 and string.format("A cooldown craft with %d of %d charges ready. Charges not used are wasted once it's full.",
                     item.cooldown.charges, item.cooldown.maxCharges)
-                or "A cooldown craft, ready now. Every day it waits is a craft lost.", 0.6, 0.6, 0.6, true)
+                or "A cooldown craft, ready now. Every day it waits is a craft lost."), 0.6, 0.6, 0.6, true)
         elseif item.concentration then
             addon:Explain(tooltip, "The best use of this character's concentration right now.", 0.6, 0.6, 0.6, true)
             if perPoint and addon:ConcentrationValueColor(perPoint) == "warning" then
@@ -295,16 +324,7 @@ local function CreateCard(parent)
 
     card.name = UI.Text(card, "heading")
     card.name:SetPoint("TOPLEFT", 12, -12)
-    card.exclude = UI.Checkbox(card, "Exclude", function(checked)
-        if card.key then addon:SetCharacterIncluded(card.key, not checked) end
-    end)
-    card.exclude:SetPoint("TOPRIGHT", -10, -7)
-    card.name:SetPoint("RIGHT", card.exclude, "LEFT", -8, 0)
-    UI.SetTooltip(card.exclude, function(tooltip)
-        tooltip:AddLine("Exclude this character", 1, 1, 1)
-        tooltip:AddLine(addon:ForeverText("Leaves it out of Gold in stock, concentration, total gold, the Crafts tab and Do this next: a bank alt, or one you've stopped playing. Its sales still count."),
-            0.8, 0.8, 0.8, true)
-    end, "ANCHOR_BOTTOM")
+    card.name:SetPoint("RIGHT", card, "RIGHT", -12, 0)
 
     card.seen = UI.Text(card, "small", "muted")
     card.seen:SetPoint("TOPLEFT", card.name, "BOTTOMLEFT", 0, -5)
@@ -385,14 +405,18 @@ local function FillCard(card, entry, todo, cooldowns)
     card:SetAlpha(included and 1 or 0.6)
     card.name:SetText(c.name or key)
     card.name:SetTextColor(ClassColor(c.class))
-    card.exclude:SetChecked(not included)
     local seen, seenColor = SeenText(key, c)
     local cooldownText = CooldownSummary(cooldowns)
     card.seen:SetText(cooldownText and (seen .. "  ·  " .. cooldownText) or seen)
     card.seen:SetTextColor(addon:Color(seenColor))
 
+    -- Cooking, Fishing, First Aid or Archaeology never trained (skill 1)
+    -- left out: noise on alts (user, 2026-12-26). A main profession at 1
+    -- stays: on a new character it was just learned.
     local names = {}
-    for name in pairs(c.professions) do table.insert(names, name) end
+    for name, p in pairs(c.professions) do
+        if not (SECONDARY[name] and (p.skill or 0) <= 1) then table.insert(names, name) end
+    end
     table.sort(names)
     for i, line in ipairs(card.professions) do
         local name = names[i]
@@ -440,7 +464,7 @@ local function FillCard(card, entry, todo, cooldowns)
     if not included then
         message = addon:ForeverText("Excluded: not counted in stock, concentration, total gold, Crafts or Do this next.")
     elseif #items == 0 then
-        message = next(c.professions) and "Nothing worth crafting right now."
+        message = #names > 0 and "Nothing worth crafting right now."
             or "Nothing to craft. Log in on it and open its professions if it has any."
     end
     card.message:SetText(message or "")
@@ -513,7 +537,11 @@ local function Refresh(view, state)
         table.insert(cooldowns[cd.charKey], cd)
     end
     -- You first, then the others by name, excluded characters at the bottom
-    local list = addon:GetCharacters()
+    -- The other faction's characters aren't shown while only yours is
+    local list = {}
+    for _, entry in ipairs(addon:GetCharacters()) do
+        if addon:FactionShown(entry.key) then table.insert(list, entry) end
+    end
     table.sort(list, function(a, b)
         local ia, ib = addon:IsCharacterIncluded(a.key), addon:IsCharacterIncluded(b.key)
         if ia ~= ib then return ia end
@@ -545,7 +573,6 @@ local function Legend()
         { "click", "a to-do: its plan" },
         { "right", "a to-do: queue, hide or ignore" },
         { "right", "a card: exclude or remove" },
-        { "hover", ": details" },
     }
 end
 

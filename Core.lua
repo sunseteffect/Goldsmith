@@ -226,7 +226,7 @@ local function RecordSale(sale)
         and addon:MatchSaleToPost(sale.itemName, sale.count, sale.bid / sale.count) or nil
     -- Snapshot what the items cost you now, so the sale's profit doesn't
     -- shift later as material prices change
-    local unitCost, partial, costSource = addon:GetUnitCostBasis(sale.itemName, sale.count, itemID)
+    local unitCost, partial, costSource = addon:SaleCostBasis(sale.itemName, sale.count, itemID)
     local costBasis = unitCost and math.floor(unitCost * sale.count + 0.5)
     -- Forever: the pending sale's time is when it really sold. The mail's
     -- days left can read a full 30 when opened hours later (a Heavy
@@ -568,6 +568,20 @@ function addon:GetProfessionIcon(prof)
 end
 
 -- Inline icon for putting in front of text, or "" if there's none
+-- A name in its class's color, as Stats and the Characters tab show them;
+-- for picking a character from a menu at a glance (user, 2026-12-25)
+function addon:ClassColoredName(name, class)
+    local color = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+    if color and color.colorStr then return "|c" .. color.colorStr .. name .. "|r" end
+    return name
+end
+
+-- The same for a character key ("Name-Realm")
+function addon:ClassColoredChar(key, name)
+    local c = key and GoldsmithDB.characters and GoldsmithDB.characters[key]
+    return addon:ClassColoredName(name or (c and c.name) or (key and key:match("^([^-]+)")) or "?", c and c.class)
+end
+
 function addon:ProfessionIconText(prof)
     local icon = addon:GetProfessionIcon(prof)
     return icon and ("|T" .. icon .. ":14:14|t ") or ""
@@ -1178,7 +1192,7 @@ local function RecordTrade(seen)
     for i, item in ipairs(seen.items) do
         local gold = i == #seen.items and left or math.floor(made * TradeWeight(item) / total + 0.5)
         left = left - gold
-        local unitCost, partial, source = addon:GetUnitCostBasis(item.name, item.count, item.itemID)
+        local unitCost, partial, source = addon:SaleCostBasis(item.name, item.count, item.itemID)
         local cost = unitCost and math.floor(unitCost * item.count + 0.5)
         local prof = addon:GetProfessionForItemName(item.name) or "Unassigned"
         addon.ledger:addRevenue(prof, item.name, item.count, gold, cost, partial, 0, cost and source, item.itemID,

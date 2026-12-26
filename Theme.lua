@@ -340,6 +340,13 @@ function addon:FormatSignedMoney(copper)
     return (copper >= 0 and "+" or "-") .. addon:FormatMoney(math.abs(copper))
 end
 
+-- ROI as a whole percent, rounded toward zero, the same everywhere: 14.9%
+-- shown as "15%" looked like it met a 15% minimum it didn't (2026-10-09),
+-- and the plan said 227% where the Queue tab said 228% (2026-12-25)
+function addon:RoiText(percent)
+    return string.format("%d%%", percent >= 0 and math.floor(percent) or math.ceil(percent))
+end
+
 -- Theme color for an amount: profit green, loss red, plain for zero
 function addon:MoneyColor(copper)
     if copper > 0 then return "profit" end

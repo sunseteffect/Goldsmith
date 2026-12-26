@@ -368,10 +368,24 @@ function addon:ExplanationsShown()
     return IsControlKeyDown()
 end
 
--- An explanation line: grey and wrapped unless a color is given
+-- An explanation line: grey and wrapped unless a color is given. Only for
+-- long hovers or ones explaining many numbers: a hover whose explanation is
+-- a line or two (a button, a filter, a panel) shows it with AddLine, no
+-- Ctrl (user, 2026-12-26: "the control was supposed to be for like the
+-- long tooltips")
 function addon:Explain(tooltip, text, r, g, b)
     if addon:ExplanationsShown() then
         tooltip:AddLine(text, r or 0.6, g or 0.6, b or 0.6, true)
+        tip.explained = true
+    else
+        tip.hidden = true
+    end
+end
+
+-- Explain for a two-column line: with Ctrl only
+function addon:ExplainDouble(tooltip, left, right, lr, lg, lb, rr, rg, rb)
+    if addon:ExplanationsShown() then
+        tooltip:AddDoubleLine(left, right, lr or 0.6, lg or 0.6, lb or 0.6, rr or 0.6, rg or 0.6, rb or 0.6)
         tip.explained = true
     else
         tip.hidden = true
@@ -438,7 +452,7 @@ end
 -- The header goes on the hover's first line (title = its text).
 local TABLE_GAP = 18
 local tableCells, tableWidened = {}, false
-local measure
+local measure, titleMeasure
 
 local function ClearTable()
     for _, fs in ipairs(tableCells) do
@@ -466,6 +480,13 @@ function UI.TooltipTable(tooltip, title, columns, rows)
         return measure:GetStringWidth()
     end
     local leftWidth, widths = 0, {}
+    -- The columns start past the title too: as the hover's first line it's
+    -- in the bigger header font, and "Below" sat on "Cheap materials today"
+    -- (user, 2026-12-25)
+    titleMeasure = titleMeasure or UIParent:CreateFontString(nil, "ARTWORK", "GameTooltipHeaderText")
+    local titleFont = tooltip:NumLines() == 0 and titleMeasure or measure
+    titleFont:SetText(title or "")
+    leftWidth = titleFont:GetStringWidth()
     for i, label in ipairs(columns) do widths[i] = Width(label) end
     for _, row in ipairs(rows) do
         if row.left then
@@ -946,13 +967,28 @@ function UI.StatTile(parent, style)
     tile.note = UI.Text(tile, "small", "muted")
     tile.note:SetPoint("TOPLEFT", tile.value, "BOTTOMLEFT", 0, -4)
     tile.note:SetPoint("RIGHT", tile, "RIGHT", -10, 0)
+    -- On the value's line, at the tile's right edge, smaller (the Queue
+    -- tile's ROI; user, 2026-12-25: right after the gold it looked off)
+    -- Invisible copies of the label and value down the right edge give the
+    -- value's line there, whatever the fonts' heights
+    local labelSpace = UI.Text(tile, "label")
+    labelSpace:SetText(" ")
+    labelSpace:SetPoint("TOPRIGHT", -14, -12)
+    local valueSpace = UI.Text(tile, "big", nil, "RIGHT")
+    valueSpace:SetText("0")
+    valueSpace:SetAlpha(0)
+    valueSpace:SetPoint("TOPRIGHT", labelSpace, "BOTTOMRIGHT", 0, -6)
+    tile.side = UI.Text(tile, "body", "muted", "RIGHT")
+    tile.side:SetPoint("BOTTOMRIGHT", valueSpace, "BOTTOMRIGHT", 0, 2)
 
-    function tile:Set(label, value, valueColor, note, noteColor)
+    function tile:Set(label, value, valueColor, note, noteColor, side, sideColor)
         tile.label:SetText(label and label:upper() or "")
         tile.value:SetText(value or "")
         tile.value:SetTextColor(addon:Color(valueColor or "text"))
         tile.note:SetText(note or "")
         tile.note:SetTextColor(addon:Color(noteColor or "muted"))
+        tile.side:SetText(side or "")
+        if sideColor then tile.side:SetTextColor(unpack(sideColor)) else tile.side:SetTextColor(addon:Color("muted")) end
     end
 
     tile:EnableMouse(true)
@@ -1623,6 +1659,377 @@ function UI.SearchBox(parent, width, hint, onChange)
     return box
 end
 
+-- Dates: a day as "YYYY-MM-DD", in local time (what date() gives)
+local MONTHS = { "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec" }
+
+local function DayParts(day)
+    local y, m, d = day:match("^(%d+)%-(%d+)%-(%d+)$")
+    return tonumber(y), tonumber(m), tonumber(d)
+end
+
+-- Midday, so a daylight-saving change can't move it to another day
+local function DayNoon(day)
+    local y, m, d = DayParts(day)
+    return time({ year = y, month = m, day = d, hour = 12 })
+end
+
+function addon:DayStart(day)
+    local y, m, d = DayParts(day)
+    return time({ year = y, month = m, day = d, hour = 0 })
+end
+
+function addon:DayAdd(day, n)
+    local y, m, d = DayParts(day)
+    return date("%Y-%m-%d", time({ year = y, month = m, day = d + n, hour = 12 }))
+end
+
+local function DaysBetween(a, b)
+    return math.floor((DayNoon(b) - DayNoon(a)) / 86400 + 0.5)
+end
+
+local function Today() return date("%Y-%m-%d") end
+
+-- "Dec 23", or "Dec 23, 2025" when it isn't this year
+local function ShortDate(day, withYear)
+    local y, m, d = DayParts(day)
+    local text = date("%b", DayNoon(day)) .. " " .. d
+    if withYear or y ~= tonumber(date("%Y")) then text = text .. ", " .. y end
+    return text
+end
+
+-- "Dec 23" or "Dec 20 - Dec 25" (a range's year once, at the end)
+function addon:DateRangeText(from, to)
+    if not from then return "" end
+    if not to or to == from then return ShortDate(from) end
+    local fy, ty = DayParts(from), DayParts(to)
+    if fy == ty then
+        local this = fy == tonumber(date("%Y"))
+        local y, m, d = DayParts(from)
+        return date("%b", DayNoon(from)) .. " " .. d .. " - " .. ShortDate(to, not this)
+    end
+    return ShortDate(from, true) .. " - " .. ShortDate(to, true)
+end
+
+-- One typed date: 12/23, 12/23/2026, 12/23/26, 2026-12-23, Dec 23,
+-- 23 Dec, today, yesterday. A day without a year that hasn't come yet is
+-- last year's. nil if it isn't a date.
+local function ParseDay(text)
+    text = text:lower():match("^%s*(.-)%s*$")
+    if text == "today" then return Today() end
+    if text == "yesterday" then return addon:DayAdd(Today(), -1) end
+    local y, m, d = text:match("^(%d%d%d%d)%-(%d%d?)%-(%d%d?)$")
+    if not y then
+        m, d, y = text:match("^(%d%d?)/(%d%d?)/(%d%d%d?%d?)$")
+        if y and #y == 2 then y = "20" .. y end
+    end
+    if not m then m, d = text:match("^(%d%d?)/(%d%d?)$") end
+    if not m then
+        local name, day = text:match("^(%a+)%.?%s*(%d%d?)$")
+        if not name then day, name = text:match("^(%d%d?)%s*(%a+)$") end
+        if name then
+            for i, month in ipairs(MONTHS) do
+                if name:sub(1, 3) == month then m, d = i, day end
+            end
+        end
+    end
+    m, d, y = tonumber(m), tonumber(d), tonumber(y)
+    if not (m and d) or m < 1 or m > 12 or d < 1 or d > 31 then return nil end
+    local guessed = not y
+    y = y or tonumber(date("%Y"))
+    local day = string.format("%04d-%02d-%02d", y, m, d)
+    -- Feb 30 and the like roll over: not a date
+    if date("%Y-%m-%d", time({ year = y, month = m, day = d, hour = 12 })) ~= day then return nil end
+    if guessed and day > Today() then day = string.format("%04d-%02d-%02d", y - 1, m, d) end
+    return day
+end
+
+-- A typed date or range ("12/20 - 12/25", "dec 20 to dec 25"): from, to
+-- (oldest first), or nil
+function addon:ParseDateRange(text)
+    if not text or text:match("^%s*$") then return nil end
+    local one = ParseDay(text)
+    if one then return one, one end
+    for _, sep in ipairs({ "%s+to%s+", "%s*\226\128\147%s*", "%s+%-%s+" }) do
+        local a, b = text:match("^(.-)" .. sep .. "(.-)$")
+        local from, to = a and ParseDay(a), b and ParseDay(b)
+        if from and to then
+            if to < from then from, to = to, from end
+            return from, to
+        end
+    end
+    -- "12/20-12/25": try each dash
+    local start = 1
+    while true do
+        local i = text:find("-", start, true)
+        if not i then break end
+        local from, to = ParseDay(text:sub(1, i - 1)), ParseDay(text:sub(i + 1))
+        if from and to then
+            if to < from then from, to = to, from end
+            return from, to
+        end
+        start = i + 1
+    end
+end
+
+-- A date filter: < [Dec 20 - Dec 25] > (user, 2026-12-25: "pick a date.
+-- or pick a date range ... type ... forward or backward one day via arrow
+-- plus the calendar picker"). Click the box to type a date or range and
+-- open a month calendar under it. In the calendar, one click picks that
+-- day; a second click on another day makes the range between them. The
+-- arrows move the whole span by its length (a day, or a week for a week).
+-- onChange(from, to) with days ("YYYY-MM-DD"), or nil, nil when cleared.
+-- picker:SetRange(from, to) shows a range without calling onChange.
+local CELL = 26
+function UI.DateRange(parent, onChange)
+    local picker = CreateFrame("Frame", nil, parent)
+    picker:SetSize(206, 24)
+    local from, to
+
+    local box = UI.EditBox(picker, 154)
+    -- Arrows that look like buttons (user, 2026-12-26: closer, and
+    -- clickable-looking): the game's gold page arrows in its look, small
+    -- bordered buttons in Goldsmith's
+    local game = addon.theme.game
+    local function Arrow(direction)
+        local button
+        if game then
+            button = CreateFrame("Button", nil, picker)
+            button:SetSize(24, 24)
+            local name = direction < 0 and "Prev" or "Next"
+            button:SetNormalTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. name .. "Page-Up")
+            button:SetPushedTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. name .. "Page-Down")
+            button:SetDisabledTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. name .. "Page-Disabled")
+            button:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+        else
+            button = CreateFrame("Button", nil, picker, "BackdropTemplate")
+            button:SetSize(20, 22)
+            UI.Style(button, "panelRaised", "borderStrong")
+            button.label = UI.Text(button, "body", "text", "CENTER")
+            button.label:SetPoint("CENTER", 0, 1)
+            button.label:SetText(direction < 0 and "<" or ">")
+            button:SetScript("OnEnter", function(self) if self:IsEnabled() then self:SetBackdropBorderColor(addon:Color("gold")) end end)
+            button:SetScript("OnLeave", function(self) self:SetBackdropBorderColor(addon:Color("borderStrong")) end)
+        end
+        button:SetScript("OnClick", function() picker:Step(direction) end)
+        return button
+    end
+    local prev, nextButton = Arrow(-1), Arrow(1)
+    prev:SetPoint("LEFT", 0, 0)
+    -- 2px tighter each, then the left 2px more to match (user, 2026-12-26)
+    box:SetPoint("LEFT", prev, "RIGHT", box.gameArt and 3 or -1, 0)
+    nextButton:SetPoint("LEFT", box, "RIGHT", box.gameArt and -1 or 1, 0)
+    box:SetJustifyH("CENTER")
+    box:SetMaxLetters(40)
+    box.hint = UI.Text(box, "small", "dim", "CENTER")
+    box.hint:SetPoint("CENTER")
+    box.hint:SetText("Any date")
+    box.clear = UI.IconButton(box, 20, "x", "Any date", function() picker:Set(nil, nil) end, { font = "small" })
+    box.clear:SetPoint("RIGHT", -2, 0)
+    picker.box, picker.prev, picker.next = box, prev, nextButton
+
+    -- The calendar
+    -- Opaque, as Goldsmith's other floating panels: it sits over the list
+    local cal = CreateFrame("Frame", nil, picker, "BackdropTemplate")
+    UI.Style(cal, "floating", "borderStrong")
+    cal:SetSize(7 * CELL + 16, 42 + 6 * CELL + 30)
+    cal:SetPoint("TOP", box, "BOTTOM", 0, -4)
+    cal:SetFrameStrata("DIALOG")
+    cal:SetToplevel(true)
+    cal:EnableMouse(true)
+    cal:Hide()
+    picker.calendar = cal
+    local month -- first day of the month shown
+    cal.title = UI.Text(cal, "label", "text", "CENTER")
+    cal.title:SetPoint("TOP", 0, -9)
+    local function ShowMonth(n)
+        local y, m = DayParts(month)
+        month = date("%Y-%m-01", time({ year = y, month = m + n, day = 1, hour = 12 }))
+        cal:Fill()
+    end
+    cal.prev = UI.IconButton(cal, 20, "<", "Month before", function() ShowMonth(-1) end, { font = "small" })
+    cal.prev:SetPoint("TOPLEFT", 6, -5)
+    cal.next = UI.IconButton(cal, 20, ">", "Month after", function() ShowMonth(1) end, { font = "small" })
+    cal.next:SetPoint("TOPRIGHT", -6, -5)
+    for i, name in ipairs({ "Su", "Mo", "Tu", "We", "Th", "Fr", "Sa" }) do
+        local fs = UI.Text(cal, "small", "dim", "CENTER")
+        fs:SetSize(CELL, 14)
+        fs:SetPoint("TOPLEFT", 8 + (i - 1) * CELL, -26)
+        fs:SetText(name)
+    end
+    local anchor -- the first click of a range, while it waits for the second
+    cal.cells = {}
+    for i = 1, 42 do
+        -- Plain textures, not UI.Style: restyled on every redraw, 42 of them
+        local cell = CreateFrame("Button", nil, cal)
+        cell:SetSize(CELL - 2, CELL - 2)
+        cell:SetPoint("TOPLEFT", 9 + ((i - 1) % 7) * CELL, -42 - math.floor((i - 1) / 7) * CELL)
+        cell.bg = cell:CreateTexture(nil, "BACKGROUND")
+        cell.bg:SetAllPoints()
+        cell.bg:SetColorTexture(addon:Color("highlight"))
+        cell.hover = cell:CreateTexture(nil, "ARTWORK")
+        cell.hover:SetAllPoints()
+        cell.hover:SetColorTexture(addon:Color("hover"))
+        cell.hover:Hide()
+        cell.label = UI.Text(cell, "small", "text", "CENTER")
+        cell.label:SetPoint("CENTER")
+        -- Today: a line under the number
+        cell.today = cell:CreateTexture(nil, "OVERLAY")
+        cell.today:SetHeight(1)
+        cell.today:SetPoint("BOTTOMLEFT", 6, 3)
+        cell.today:SetPoint("BOTTOMRIGHT", -6, 3)
+        cell.today:SetColorTexture(addon:Color("gold"))
+        cell:SetScript("OnClick", function(self)
+            local day = self.day
+            if anchor and day ~= anchor then
+                local a, b = anchor, day
+                if b < a then a, b = b, a end
+                anchor = nil
+                cal:Hide()
+                picker:Set(a, b)
+            elseif anchor then
+                -- The same day again: just that day
+                anchor = nil
+                cal:Hide()
+            else
+                anchor = day
+                picker:Set(day, day)
+            end
+        end)
+        cell:SetScript("OnEnter", function(self) if self:IsEnabled() then self.hover:Show() end end)
+        cell:SetScript("OnLeave", function(self) self.hover:Hide() end)
+        cal.cells[i] = cell
+    end
+    cal.hint = UI.Text(cal, "small", "dim", "CENTER")
+    cal.hint:SetPoint("BOTTOM", 0, 9)
+    function cal:Fill()
+        local y, m = DayParts(month)
+        cal.title:SetText(date("%B %Y", DayNoon(month)))
+        local first = tonumber(date("%w", DayNoon(month))) -- 0 = Sunday
+        local today = Today()
+        cal.next:SetShown(month < date("%Y-%m-01"))
+        for i, cell in ipairs(cal.cells) do
+            local d = i - first
+            local day = date("%Y-%m-%d", time({ year = y, month = m, day = d, hour = 12 }))
+            local inMonth = d >= 1 and day:sub(6, 7) == month:sub(6, 7)
+            cell:SetShown(inMonth)
+            if inMonth then
+                cell.day = day
+                cell.label:SetText(d)
+                local picked = from and day >= from and day <= to
+                local future = day > today
+                cell:SetEnabled(not future)
+                cell.bg:SetShown(picked)
+                cell.today:SetShown(day == today)
+                cell.label:SetTextColor(addon:Color(future and "dim" or (picked and "gold" or "text")))
+            end
+        end
+        cal.hint:SetText(anchor and "Click another day for a range" or "Click a day, or two for a range")
+    end
+    function picker:OpenCalendar()
+        if GameTooltip:GetOwner() == box then GameTooltip:Hide() end
+        anchor = nil
+        month = (to or Today()):sub(1, 8) .. "01"
+        cal:Fill()
+        cal:Show()
+    end
+    -- A click anywhere else closes it
+    local clicks = CreateFrame("Frame", nil, cal)
+    clicks:RegisterEvent("GLOBAL_MOUSE_DOWN")
+    clicks:SetScript("OnEvent", function()
+        if cal:IsShown() and not cal:IsMouseOver() and not box:IsMouseOver() then cal:Hide() end
+    end)
+    picker:HookScript("OnHide", function() cal:Hide() end)
+
+    -- The box shows the dates; typing goes in it
+    local function Show()
+        if not box:HasFocus() then box:SetText(from and addon:DateRangeText(from, to) or "") end
+        box.hint:SetShown(not from and not box:HasFocus())
+        box.clear:SetShown(from ~= nil and not box:HasFocus())
+        local today = Today()
+        local canNext = from ~= nil and to < today
+        nextButton:SetEnabled(canNext)
+        -- The game's arrow has its own greyed-out look
+        if nextButton.label then nextButton:SetAlpha(canNext and 1 or 0.35) end
+        if cal:IsShown() then cal:Fill() end
+    end
+    function picker:Set(f, t)
+        from, to = f, t or f
+        if from and to < from then from, to = to, from end
+        Show()
+        onChange(from, to)
+    end
+    function picker:SetRange(f, t)
+        from, to = f, t or f
+        Show()
+    end
+    function picker:GetRange() return from, to end
+    -- By the span's length: a day at a time, a week at a time
+    function picker:Step(direction)
+        if not from then
+            if direction < 0 then picker:Set(Today(), Today()) end
+            return
+        end
+        local span = DaysBetween(from, to) + 1
+        local f, t = addon:DayAdd(from, direction * span), addon:DayAdd(to, direction * span)
+        if t > Today() then return end
+        picker:Set(f, t)
+    end
+    box:SetScript("OnMouseDown", function(self)
+        if not cal:IsShown() then picker:OpenCalendar() end
+    end)
+    box:SetScript("OnEditFocusGained", function(self)
+        -- Easy to type over: month/day
+        local function MD(day) local _, m, d = DayParts(day) return m .. "/" .. d end
+        self:SetText(from and (from == to and MD(from) or (MD(from) .. " - " .. MD(to))) or "")
+        if self.HighlightText then self:HighlightText() end
+        if not self.gameArt then self:SetBackdropBorderColor(addon:Color("gold")) end
+        Show()
+    end)
+    box:SetScript("OnEditFocusLost", function(self)
+        if not self.gameArt then self:SetBackdropBorderColor(addon:Color("borderStrong")) end
+        Show()
+    end)
+    box:SetScript("OnEnterPressed", function(self)
+        local text = self:GetText()
+        if text:match("^%s*$") then
+            self:ClearFocus()
+            cal:Hide()
+            picker:Set(nil, nil)
+            return
+        end
+        local f, t = addon:ParseDateRange(text)
+        if not f then
+            addon:Notify("info", "Not a date: try 12/23, Dec 23 or 12/20 - 12/25.")
+            return
+        end
+        if t > Today() then t = Today() end
+        if f > t then f = t end
+        self:ClearFocus()
+        cal:Hide()
+        picker:Set(f, t)
+    end)
+    box:SetScript("OnEscapePressed", function(self)
+        self:ClearFocus()
+        cal:Hide()
+    end)
+    UI.SetTooltip(prev, function(tooltip)
+        local span = from and DaysBetween(from, to) + 1 or 1
+        tooltip:AddLine(span == 1 and "Day before" or string.format("%d days before", span), 1, 1, 1)
+    end, "ANCHOR_BOTTOM")
+    UI.SetTooltip(nextButton, function(tooltip)
+        local span = from and DaysBetween(from, to) + 1 or 1
+        tooltip:AddLine(span == 1 and "Day after" or string.format("%d days after", span), 1, 1, 1)
+    end, "ANCHOR_BOTTOM")
+    UI.SetTooltip(box, function(tooltip)
+        -- Not over the calendar, which opens where the hover would be
+        if cal:IsShown() then return end
+        tooltip:AddLine("Dates", 1, 1, 1)
+        addon:Explain(tooltip, "Click for a calendar: one day, or click a second day for a range. Or type one: 12/23, Dec 23, 12/20 - 12/25. The arrows move it a day, or by its length.", 0.6, 0.6, 0.6, true)
+    end, "ANCHOR_BOTTOM")
+    Show()
+    return picker
+end
+
 -- A vertical scroll bar that works like a Slider (SetMinMaxValues,
 -- SetValue, GetValue, OnValueChanged, OnMouseWheel). bar:SetVisibleFraction(f)
 -- sizes the thumb to the share of the content in view; thumbHeight fixes
@@ -1790,6 +2197,8 @@ function UI.List(parent, opts)
     header:SetPoint("TOPLEFT")
     header:SetPoint("TOPRIGHT", -(SCROLLBAR_WIDTH + 4), 0)
     header:SetHeight(headerHeight)
+    -- For lining things up with the columns' right edge
+    list.header = header
     local headerLine = UI.Line(list, "border")
     headerLine:SetPoint("TOPLEFT", header, "BOTTOMLEFT")
     headerLine:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT")
