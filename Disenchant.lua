@@ -44,6 +44,11 @@ function addon:DisenchantDB()
         for id, n in pairs(lab.deUsed or {}) do db.used[id] = (db.used[id] or 0) + n end
         for key, n in pairs(lab.deUsedCrafts or {}) do db.usedCrafts[key] = (db.usedCrafts[key] or 0) + n end
         lab.deLog, lab.deUsed, lab.deUsedCrafts = nil, nil, nil
+        -- And what you'd picked on its tab
+        GoldsmithDB.settings = GoldsmithDB.settings or {}
+        local s = GoldsmithDB.settings
+        if s.salvager == nil then s.salvager = lab.salvager end
+        if s.disenchantEverywhere == nil and lab.deBuyHere then s.disenchantEverywhere = false end
     end
     return db
 end

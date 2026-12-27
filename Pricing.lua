@@ -4275,6 +4275,9 @@ local function AddTooltipLines(tooltip, data)
         if addon.ledger:index().purchases[linkName] then name = linkName end
     end
 
+    -- Gear on Forever: disenchant it, the AH or a vendor, on top
+    addon:AddWayOutTooltipLines(tooltip, data, mode == "short")
+
     -- Short: craft cost and profit for something you craft, otherwise
     -- average cost and today's price against usual
     local recipe = addon:FindRecipeByOutput(name)

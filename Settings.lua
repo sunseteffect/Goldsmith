@@ -864,6 +864,9 @@ local function BuildMinLine(forever)
     -- The neutral AH's prices in plans: off unless you want the trip
     -- (user, 2026-12-27: "some people wouldn't want to hassle with that")
     if forever then DEFAULTS.neutralMaterials = false end
+    -- Disenchanting (DisenchantValue.lua): count an Arcane Salvager (on by
+    -- itself once you use one), and show values on every character
+    if forever then DEFAULTS.salvager, DEFAULTS.disenchantEverywhere = false, true end
     CHOICES.minLine = {}
     for _, value in ipairs(forever and { 0, 0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 5, 10 } or { 0, 5, 10, 25, 50, 100 }) do
         table.insert(CHOICES.minLine, { value = value,
@@ -1020,6 +1023,16 @@ local HELP = {
         "An item must make at least this much each to show in Buy to vendor. Stacks count each item, not the stack.",
         "Any profit lists everything under vendor price.",
     },
+    salvager = {
+        "Count an Arcane Salvager",
+        "At one, each disenchant gives an extra dust or essence half the time (never an extra shard).",
+        "On: every disenchant value assumes you'll use one, also while you shop away from it. It turns on by itself the first time you use one.",
+    },
+    disenchantEverywhere = {
+        "Disenchant values on every character",
+        "On: gear says when it's worth more disenchanted on any character, if one of yours can do it. You mail it over.",
+        "Off: only on your enchanter.",
+    },
     neutralMaterials = {
         "Neutral AH for materials",
         "On: plans buy a material at the neutral AH (Booty Bay) when it's cheaper there, from your scan there in the last 2 hours. Its row says Neutral AH, and Buy next offers it only at that AH. Right-click a row to buy at your own AH instead.",
@@ -1136,6 +1149,8 @@ if addon.isForever then
         if page.key == "prices" then table.insert(page.rows, "flipMin") end
         if page.key == "display" then table.insert(page.rows, "tradeRep") end
         if page.key == "buying" then table.insert(page.rows, 2, "neutralMaterials") end
+        if page.key == "suggestions" then table.insert(page.rows, "salvager") end
+        if page.key == "display" then table.insert(page.rows, "disenchantEverywhere") end
     end
 end
 local PAGE_BY_KEY, PAGE_OF_ROW = {}, {}
@@ -1553,6 +1568,9 @@ function addon:CreateSettingsPanel(parent)
             or "Needs Auction House scan on.")
     end
 
+    rows.salvager = ToggleRow(content, panel, "salvager", "Count an Arcane Salvager", "Disenchant values assume you use one.")
+    rows.disenchantEverywhere = ToggleRow(content, panel, "disenchantEverywhere", "Disenchant values on every character",
+        "Off: only on your enchanter.")
     rows.flipMin = ChoiceRow(content, panel, "flipMin", "Buy to vendor minimum", "What an item must make each to show in Buy to vendor.")
     rows.buyFor = ChoiceRow(content, panel, "buyFor", "Buy next for", "Whose queues Buy next shops for at the AH.")
     rows.neutralMaterials = ToggleRow(content, panel, "neutralMaterials", "Neutral AH for materials",

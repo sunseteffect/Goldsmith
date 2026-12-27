@@ -1,0 +1,167 @@
+local addon = _G.Goldsmith or {}
+
+-- What gear is worth disenchanted (Forever), and what to do with it:
+-- disenchant it, sell it on the AH or sell it to a vendor.
+--
+-- Value: what the dust, essences and shards sell for (TSM's region average
+-- sale price when there is one and it's lower: Illusion Dust sold at 0.26g
+-- while listed at 0.42g), after the AH cut, times how often each comes
+-- (DisenchantData.lua). A material that rarely sells counts at half.
+
+local AH_CUT = 0.05
+local SLOW_RATE = 0.30 -- sale rate under this rarely sells (Nexus Crystal 16%)
+-- The AH counts only when the item sells at all (most greens expire), and
+-- wins only by this much, for the deposit and the wait
+local AH_MIN_RATE = 0.15
+local AH_MARGIN = 1.25
+
+-- Arcane Salvager (a camp object): at one, each disenchant gives an extra
+-- dust or essence half the time, never an extra shard or crystal. Counted
+-- once you've used one (its buff seen), or by the setting: you buy at the
+-- AH, away from it (user, 2026-12-27).
+local SALVAGER_BUFF = 1283701
+local SALVAGER_EXTRA = 0.5
+local NO_EXTRA = { [10978] = true, [11084] = true, [11138] = true, [11139] = true, [11177] = true,
+    [11178] = true, [14343] = true, [14344] = true, [20725] = true }
+
+local function Money(copper) return addon:FormatMoney(copper) end
+
+function addon:AtSalvager()
+    if not (C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID) then return false end
+    local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, SALVAGER_BUFF)
+    return ok and type(aura) == "table"
+end
+
+-- Who disenchants: you, else a character on your side with the most
+-- Enchanting (Forever: any skill does any item, and factions can't mail
+-- each other). Their key, or nil.
+function addon:Disenchanter()
+    local best, who
+    for key, c in pairs(GoldsmithDB.characters or {}) do
+        local p = c.professions and c.professions.Enchanting
+        if p and addon:SameSide(key) then
+            if key == addon:CharKey() then return key end
+            if (p.skill or 0) > (best or -1) then best, who = p.skill or 0, key end
+        end
+    end
+    return who
+end
+
+-- One material after the cut, and whether it rarely sells. nil: no price.
+function addon:DisenchantMaterialValue(matID)
+    local region = addon:GetRegionPrices(matID)
+    local market = addon:GetMarketPrice(matID)
+    local price = region and region.sold
+    if price and market then price = math.min(price, market) end
+    price = price or market
+    if not price then return nil end
+    local rate = addon:GetSaleRate(matID)
+    local slow = rate ~= nil and rate < SLOW_RATE
+    return price * (1 - AH_CUT) * (slow and 0.5 or 1), slow
+end
+
+-- { value, swing (copper), yield = { { itemID, count, chance, value, slow } }
+-- most first, unpriced, unproven } or nil when it can't be disenchanted.
+-- swing: how far one disenchant lands from the average (standard
+-- deviation). It gives one of the materials, a count even across its range.
+-- salvager: count one or not (default: the setting).
+function addon:DisenchantValue(itemID, salvager)
+    if not (addon.isForever and itemID and GoldsmithDB) then return nil end
+    if salvager == nil then salvager = addon:Setting("salvager") == true end
+    local odds, _, _, unproven = addon:ItemDisenchantOdds(itemID)
+    if not odds then return nil end
+    local total, squares = 0, 0
+    local out = { yield = {}, unproven = unproven }
+    for _, o in ipairs(odds) do
+        local id, chance, least, most = o[1], o[2], o[3], o[4]
+        local extra = salvager and not NO_EXTRA[id] and SALVAGER_EXTRA or 0
+        local mean, n = (least + most) / 2 + extra, most - least + 1
+        local each, slow = addon:DisenchantMaterialValue(id)
+        if not each then out.unpriced = true end
+        each = each or 0
+        total = total + chance * mean * each
+        squares = squares + chance * each * each * ((n * n - 1) / 12 + extra * (1 - extra) + mean * mean)
+        table.insert(out.yield, { itemID = id, count = chance * mean, chance = chance, value = chance * mean * each, slow = slow })
+    end
+    table.sort(out.yield, function(a, b) return a.count > b.count end)
+    out.value, out.swing = total, math.sqrt(math.max(squares - total * total, 0))
+    return out
+end
+
+-- Disenchant it, the AH or a vendor: what one is best for. A vendor wins a
+-- tie: it's certain. bound: soulbound, so no AH. canDisenchant: false leaves
+-- it out. { best = "disenchant"/"ah"/"vendor"/nil, value, de, ah, ahAny (even
+-- when it rarely sells), vendor, detail }
+function addon:BestWayOut(itemID, bound, canDisenchant)
+    local d = canDisenchant ~= false and addon:DisenchantValue(itemID) or nil
+    local out = { value = 0, detail = d, de = d and d.value > 0 and d.value or nil }
+    local vendor = select(11, C_Item.GetItemInfo(itemID))
+    out.vendor = vendor and vendor > 0 and vendor or nil
+    if not bound then
+        local region, now = addon:GetRegionPrices(itemID), addon:GetAHPrice(itemID)
+        local price = region and region.sold
+        if price and now then price = math.min(price, now) end
+        out.ahAny = price and price * (1 - AH_CUT)
+        local rate = addon:GetSaleRate(itemID)
+        if rate and rate >= AH_MIN_RATE then out.ah = out.ahAny end
+    end
+    if out.de then out.best, out.value = "disenchant", out.de end
+    if out.vendor and out.vendor >= out.value then out.best, out.value = "vendor", out.vendor end
+    if out.ah and out.ah >= out.value * AH_MARGIN then out.best, out.value = "ah", out.ah end
+    return out
+end
+
+-- The item hover: one green line, what to do with it (user, 2026-12-25);
+-- Ctrl adds the other ways out, to check it. The AH first, then the vendor,
+-- then disenchanting with its swing (user, 2026-12-26).
+local GREEN = { 0.37, 0.81, 0.48 }
+function addon:AddWayOutTooltipLines(tooltip, data, short)
+    if not addon.isForever or tooltip ~= GameTooltip then return end
+    local itemID = data.id
+    if not addon:IsGear(itemID) and not addon:ItemDisenchantOdds(itemID) then return end
+    local bound = false
+    for _, line in ipairs(data.lines or {}) do
+        if line.leftText == ITEM_SOULBOUND then bound = true break end
+    end
+    local me, who = addon:CharKey(), addon:Disenchanter()
+    -- Nothing about disenchanting without someone who can: no enchanter, one
+    -- it can't be mailed to, or values only wanted on the enchanter
+    local can = who ~= nil and (who == me or (not bound and addon:Setting("disenchantEverywhere") ~= false))
+    local out = addon:BestWayOut(itemID, bound, can)
+    -- Soulbound, for a vendor only: the game shows that price already
+    if not out.best or (bound and not out.de) then return end
+    local about = "~" .. Money(out.de or 0) .. (out.detail and out.detail.unpriced and "+" or "")
+    local label, amount = "sell to a vendor", Money(out.value)
+    if out.best == "ah" then
+        label, amount = "sell on the AH", "~" .. amount
+    elseif out.best == "disenchant" then
+        label, amount = "disenchant it" .. (who ~= me and " on " .. (who:match("^([^%s-]+)") or who) or ""), about
+    end
+    tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r " .. label, amount, GREEN[1], GREEN[2], GREEN[3], 1, 0.82, 0)
+    if short then return end
+    local more = {}
+    if out.best ~= "ah" and out.ahAny then table.insert(more, "AH ~" .. Money(out.ahAny)) end
+    if out.best ~= "vendor" and out.vendor then table.insert(more, "vendor " .. Money(out.vendor)) end
+    if out.best ~= "disenchant" and out.de then table.insert(more, "disenchant " .. about) end
+    local swing = out.de and out.detail.swing or 0
+    if swing >= 1 then
+        -- To the silver: it's a rough figure
+        if swing >= 100 then swing = math.floor(swing / 100 + 0.5) * 100 end
+        table.insert(more, "one disenchant swings ±" .. Money(swing))
+    end
+    if #more == 0 or not addon:TooltipExtra() then return end
+    for _, text in ipairs(more) do tooltip:AddLine("  " .. text, 0.6, 0.6, 0.6) end
+end
+
+-- The first Salvager you use turns counting it on, unless you've chosen
+local frame = CreateFrame("Frame")
+frame:RegisterUnitEvent("UNIT_AURA", "player")
+frame:SetScript("OnEvent", function()
+    if not (addon.isForever and GoldsmithDB) then return end
+    if GoldsmithDB.settings and GoldsmithDB.settings.salvager ~= nil then return end
+    if not addon:AtSalvager() then return end
+    addon:SetSetting("salvager", true)
+    print("|cFF00FF00[Goldsmith]|r Arcane Salvager seen: disenchant values now count one (Settings > Suggestions).")
+end)
+
+_G.Goldsmith = addon
