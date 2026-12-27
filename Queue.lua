@@ -1468,7 +1468,7 @@ end
 
 -- Top down: title, the key, the Craft next button (fixed, so the button
 -- doesn't move while you craft; user, 2026-10-29), then what changes
--- height: the prep button, the Next or buff line, the list. The key above
+-- height: the prep button, the Next or buff line, Do first, the list. The key above
 -- the button and the tool button right under it (user, 2026-10-30).
 -- buffHeight: the Next or buff line's, 0 when there's none.
 local HINT_TOP, BUTTON_TOP, BELOW_BUTTON = 28, 44, 78
@@ -1480,13 +1480,9 @@ local function LayoutPanel(buffHeight, prep)
     panel.buff:ClearAllPoints()
     panel.buff:SetPoint("TOPLEFT", 10, -y)
     y = y + buffHeight
-    for i, line in ipairs(panel.lines) do
-        line:ClearAllPoints()
-        line:SetPoint("TOPLEFT", 10, -(y + (i - 1) * LINE_HEIGHT))
-        line:SetPoint("RIGHT", panel, "RIGHT", -10, 0)
-    end
-    y = y + (panel.shownLines or 0) * LINE_HEIGHT
-    -- Where to go first, when anywhere
+    -- Where to go first, when anywhere: over the crafts, under the button so
+    -- that doesn't move (user, 2026-12-27: "it seems weird that do first is
+    -- at the bottom")
     local stops = panel.shownStops or 0
     panel.stopsTitle:SetShown(stops > 0)
     panel.stopsHover:SetShown(stops > 0)
@@ -1506,7 +1502,13 @@ local function LayoutPanel(buffHeight, prep)
         line:SetPoint("RIGHT", panel, "RIGHT", -10, 0)
         line:SetShown(i <= stops)
     end
-    y = y + stops * LINE_HEIGHT
+    y = y + stops * LINE_HEIGHT + (stops > 0 and 8 or 0)
+    for i, line in ipairs(panel.lines) do
+        line:ClearAllPoints()
+        line:SetPoint("TOPLEFT", 10, -(y + (i - 1) * LINE_HEIGHT))
+        line:SetPoint("RIGHT", panel, "RIGHT", -10, 0)
+    end
+    y = y + (panel.shownLines or 0) * LINE_HEIGHT
     panel:SetHeight(y + 8)
 end
 
