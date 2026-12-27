@@ -59,13 +59,32 @@ local function Money(copper) return addon:FormatMoney(copper) end
 -- (user, 2026-12-26: "when i click it i want it to be for sure its
 -- working"). The button waits greyed until all of that is past.
 local OPEN_SETTLE = 1.5         -- seconds after the AH opens
+-- After a purchase the AH is ready, then busy again a moment later (its own
+-- refresh, then Goldsmith's of the listings): the button went waiting, red,
+-- waiting, red (user, 2026-12-27: "wish we could have it go red and be like
+-- doing that one time"). So it comes back once: with the listings refresh
+-- done, and the AH ready this long without a break.
+local CALM = 0.6
+local AFTER_BUY = 8             -- seconds after a purchase this goes for
+local boughtAt
+local function JustBought() return boughtAt ~= nil and not quote and GetTime() - boughtAt < AFTER_BUY end
 local openedAt
+local busyAt
+local function AHBusyNow()
+    if addon:PurchaseSettling() then return true end
+    -- The listings refresh still to come (the ticker, below)
+    if listingQty and listingQty.tries < 1 and JustBought() then return true end
+    local ok, ready = pcall(C_AuctionHouse.IsThrottledMessageSystemReady)
+    return ok and ready == false
+end
 local function AHBusy()
     if openedAt and GetTime() - openedAt < OPEN_SETTLE then return true end
     if addon.AutoScanComing and addon:AutoScanComing() then return true end
-    if addon:PurchaseSettling() then return true end
-    local ok, ready = pcall(C_AuctionHouse.IsThrottledMessageSystemReady)
-    return ok and ready == false
+    if AHBusyNow() then
+        busyAt = GetTime()
+        return true
+    end
+    return busyAt ~= nil and JustBought() and GetTime() - busyAt < CALM
 end
 
 local function ItemName(entry)
@@ -1529,6 +1548,8 @@ events:SetScript("OnEvent", function(_, event, unit, total)
             end
         end
         buying = nil
+        boughtAt = GetTime()
+        busyAt = boughtAt
         UpdateSoon()
     elseif event == "COMMODITY_PURCHASE_FAILED" then
         if not buying then return end
@@ -1578,15 +1599,16 @@ C_Timer.NewTicker(TICK, function()
         buying = nil
         Update()
     end
-    -- The listings refreshed once, 2 s after they were asked for and
-    -- nothing else is under way: after a purchase they sat on
+    -- The listings refreshed once, when nothing else is under way (the
+    -- button waits for it, AHBusyNow): after a purchase they sat on
     -- "Searching..." (4 times, 2026-10-19) even when results came back,
     -- so it doesn't wait for a sign they're stuck. Then let go.
     local l = listingQty
-    if l and ahOpen and not (asking or buying) and GetTime() - l.at >= 2 and l.tries < 1 then
+    if l and ahOpen and not (asking or buying or quote) and GetTime() - l.at >= 1 and l.tries < 1 then
         local okT, ready = pcall(C_AuctionHouse.IsThrottledMessageSystemReady)
         if not okT or ready ~= false then
             l.tries = l.tries + 1
+            busyAt = GetTime()
             RefreshListings(l)
         end
     elseif l and GetTime() - l.at >= 15 then
