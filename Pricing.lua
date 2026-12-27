@@ -377,6 +377,26 @@ function addon:GetListedCount(itemID)
     if data and data[4] then return data[4], "Goldsmith Data, the whole region" end
 end
 
+-- Forever: an item's price at the neutral AH (Booty Bay), for plans, with
+-- Neutral AH for materials on (user, 2026-12-27). Only from a scan there in
+-- the last NEUTRAL_MAX_AGE: a day was too long ("wow market moves too fast
+-- and neutral AH is even weirder"). Auto scan redoes a scan over an hour
+-- old when you open the AH, so at Booty Bay it's fresh; two hours leaves
+-- time to plan on the crafter and go back. Returns the price and the
+-- scan's time, or nil.
+local NEUTRAL_MAX_AGE = 2 * 3600
+function addon:GetNeutralPrice(itemID)
+    if not (addon.isForever and itemID and addon:Setting("neutralMaterials") and addon:Setting("ahScan")) then return nil end
+    if TourPrices() then return nil end
+    local scan = GoldsmithDB.neutralScan
+    if not (scan and scan.prices and scan.time) or time() - scan.time > NEUTRAL_MAX_AGE then return nil end
+    local here = addon:RealmGroup()
+    if scan.group and here and scan.group ~= here then return nil end
+    local entry = scan.prices[itemID]
+    if not entry or not entry[1] or (entry[3] or 0) <= 0 then return nil end
+    return entry[1], scan.time
+end
+
 function addon:GetScanPrice(itemID)
     -- The scan turned off in Settings: its prices aren't used either
     local scan = not TourPrices() and addon:Setting("ahScan") and GoldsmithDB.ownScan
@@ -3525,8 +3545,23 @@ SlotCost = function(slot)
     -- Crafts still costed them at TSM's 2.95s sale average: Pearl-handled
     -- Dagger read +20s there and -1s in the queue once bought (user,
     -- 2026-11-18), as plans and Buy next already price it.
+    -- Your remembered pick for a material (GoldsmithDB.materialPicks, the
+    -- plan's right-click) holds here too, so the list prices it as the
+    -- plan will
+    local picks = GoldsmithDB.materialPicks or {}
+    local function Picked(itemID, way)
+        local pick = picks[itemID]
+        if not pick then return nil end
+        if pick == "Buy" or pick == "Vendor" then return way == "buy" end
+        if pick == "Craft" then return way == "craft" end
+        if pick == "Mill" then return way == "mill" end
+    end
     for i, itemID in ipairs(slot.itemIDs or {}) do
         local price, source = addon:GetMarketPriceInfo(itemID, true)
+        if Picked(itemID, "buy") == false and (addon.CraftUnitCost and addon:CraftUnitCost(itemID, slot.names[i])
+            or addon.SalvageUnitCost and addon:SalvageUnitCost(itemID, slot.names[i])) then
+            price = nil
+        end
         if price and (not best or price < best) then
             best, bestName, bestID = price, slot.names[i], itemID
             bestSource = source == "Vendor" and "vendor" or "AH price"
@@ -3534,9 +3569,20 @@ SlotCost = function(slot)
     end
     -- Crafting it now from today's prices, when that's cheaper, as the plan
     -- would (Planner.lua): a gold vial listed at 293g that crafts for 49g
+    -- The neutral AH, when its price is used (GetNeutralPrice), as the plan
     for i, itemID in ipairs(slot.itemIDs or {}) do
-        local made = addon.CraftUnitCost and addon:CraftUnitCost(itemID, slot.names[i])
-        if made and (not best or made < best) then
+        local price = Picked(itemID, "buy") ~= false and addon:GetNeutralPrice(itemID)
+        if price and (not best or price < best) then
+            best, bestName, bestID, bestSource = price, slot.names[i], nil, "neutral AH"
+        end
+    end
+    for i, itemID in ipairs(slot.itemIDs or {}) do
+        local made, margin
+        if addon.CraftUnitCost then made, margin = addon:CraftUnitCost(itemID, slot.names[i]) end
+        local picked = Picked(itemID, "craft")
+        if picked == false then made = nil end
+        -- It has to save the plan's margin over buying, as the plan's pick
+        if made and (not best or picked or made * (1 + (margin or 0)) < best) then
             best, bestSource, bestName, bestID = made, "craft it", slot.names[i], nil
         end
     end
@@ -3545,7 +3591,9 @@ SlotCost = function(slot)
     for i, itemID in ipairs(slot.itemIDs or {}) do
         local unit, margin
         if addon.SalvageUnitCost then unit, margin = addon:SalvageUnitCost(itemID, slot.names[i]) end
-        if unit and (not best or unit * (1 + margin) < best) then
+        local picked = Picked(itemID, "mill")
+        if picked == false then unit = nil end
+        if unit and (not best or picked or unit * (1 + margin) < best) then
             best, bestSource, bestName, bestID = unit, "salvage it", slot.names[i], nil
         end
     end

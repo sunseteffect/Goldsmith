@@ -54,7 +54,7 @@ bench.Check("Mail line", mail ~= nil)
 bench.Check("Mail line after Bought", bought and mail and mail > bought)
 local kept = GoldsmithDB.boughtFor["Mysticmead-Sargeras"] and GoldsmithDB.boughtFor["Mysticmead-Sargeras"][AZEROOT]
 bench.Equal("kept for Mysticmead", kept and kept.quantity, 8)
-bench.Has("nothing left to buy, the purchase in the mail", bench.Screen(), "Nothing left to buy. In your mailbox: 8x Azeroot.")
+bench.Has("nothing left to buy, the purchase in the mail", bench.Screen(), "Nothing left to buy.\nIn your mailbox: 8x Azeroot.")
 bench.CloseAH()
 
 -- The mailbox: the purchase is there; take it, then mail it on

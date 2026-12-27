@@ -3,8 +3,9 @@ local UI = addon.UI
 
 -- Items tab
 --
--- "Tell me everything about this one item." Opens on four leaderboards
--- (most profit earned, best ROI, fastest sellers, held too long). The search
+-- "Tell me everything about this one item." Opens on four boards (most
+-- profit earned, losing money, held too long, recently viewed; best ROI
+-- and fastest sellers moved to Stats > Records, declutter S23). The search
 -- box finds any item Goldsmith knows; "In stock" lists everything you
 -- hold on every character (it replaces v1's Stock tab). Clicking an item
 -- opens its page: price now and usually, a 30-day price chart, sold per
@@ -52,9 +53,23 @@ end
 local pending = nil
 
 -- Opens an item's page. itemID picks the tier (optional).
+-- The Recently viewed board's list: newest first, no repeats
+local RECENT_MAX = 8
+local function Remember(name, itemID)
+    local ui = GoldsmithDB.ui2
+    local list = {}
+    table.insert(list, { name = name, itemID = itemID })
+    for _, e in ipairs(ui.recentItems or {}) do
+        if #list >= RECENT_MAX then break end
+        if not (e.name == name and e.itemID == itemID) then table.insert(list, e) end
+    end
+    ui.recentItems = list
+end
+
 function addon:OpenItem(name, itemID)
     if not name and itemID then name = C_Item.GetItemNameByID(itemID) end
     if not name then return end
+    Remember(name, itemID)
     pending = { page = { name = name, itemID = itemID } }
     addon:ShowTab("items")
 end
@@ -169,22 +184,18 @@ local BOARDS = {
         end,
     },
     {
-        key = "roi", title = "Best ROI",
-        empty = "Items sold at least twice, ranked by profit as a share of what they cost you.",
-        value = function(i) return Roi(i.roi), "profit" end,
+        -- Sold below what they cost you, biggest loss first (user,
+        -- 2026-12-27, declutter S23): what to stop making or price again.
+        -- Only sales that cost something (looted ones would read as
+        -- losing their deposits).
+        key = "losing", title = "Losing money",
+        empty = "Nothing you sold lost money.",
+        value = function(i) return Signed(i.profit), "loss" end,
         tooltip = function(tooltip, i)
-            tooltip:AddDoubleLine("ROI", Roi(i.roi), 0.8, 0.8, 0.8, 1, 1, 1)
-            tooltip:AddDoubleLine("Profit", Signed(i.profit), 0.8, 0.8, 0.8, 0.37, 0.81, 0.48)
             tooltip:AddDoubleLine("Sold", tostring(i.units), 0.8, 0.8, 0.8, 1, 1, 1)
-        end,
-    },
-    {
-        key = "fastest", title = "Fastest sellers",
-        empty = "How many of each item you sell per day shows here.",
-        value = function(i) return addon:FormatDemand(i.perDay) .. " a day", "text" end,
-        tooltip = function(tooltip, i)
-            tooltip:AddDoubleLine("You sold", tostring(i.units), 0.8, 0.8, 0.8, 1, 1, 1)
-            tooltip:AddDoubleLine("Per day", addon:FormatDemand(i.perDay), 0.8, 0.8, 0.8, 1, 1, 1)
+            tooltip:AddDoubleLine("Sales", Money(i.sales), 0.8, 0.8, 0.8, 1, 1, 1)
+            tooltip:AddDoubleLine("Profit", Signed(i.profit), 0.8, 0.8, 0.8, addon:Color("loss"))
+            addon:Explain(tooltip, "Check what it costs on its page before making more.", 0.6, 0.6, 0.6, true)
         end,
     },
     {
@@ -218,6 +229,20 @@ local BOARDS = {
             end
             tooltip:AddDoubleLine("Worth", Money(i.value), 0.8, 0.8, 0.8, 1, 1, 1)
             addon:Explain(tooltip, "Check its break-even on the item page before cutting the price.", 0.6, 0.6, 0.6, true)
+        end,
+    },
+    {
+        -- The last item pages you opened (user, 2026-12-27, declutter S23):
+        -- back to one without searching again. Saved by OpenItem.
+        key = "recent", title = "Recently viewed",
+        empty = "Items you open show here.",
+        value = function(i)
+            if i.price then return Money(i.price), "text" end
+            return "-", "muted"
+        end,
+        tooltip = function(tooltip, i)
+            if i.price then tooltip:AddDoubleLine("AH price", Money(i.price), 0.8, 0.8, 0.8, 1, 1, 1) end
+            if (i.have or 0) > 0 then tooltip:AddDoubleLine("You have", tostring(i.have), 0.8, 0.8, 0.8, 1, 1, 1) end
         end,
     },
 }
@@ -334,7 +359,9 @@ local STOCK_COLUMNS = {
     { key = "value", label = "Worth", width = 90, justify = "RIGHT" },
     { key = "held", label = "Held", width = 64, justify = "RIGHT" },
     { key = "breakEven", label = "Break-even", width = 80, justify = "RIGHT" },
-    { key = "price", label = "AH price", width = 90, justify = "RIGHT" },
+    -- Hidden: Worth each is it after the cut (declutter S21, user
+    -- 2026-12-27); the row's hover gives it
+    { key = "price", label = "AH price", width = 90, justify = "RIGHT", hidden = true },
     { key = "sellAll", label = "Sell all", width = 84, justify = "RIGHT", hidden = true },
     { key = "demand", label = "Sold/day", width = 70, justify = "RIGHT" },
     { key = "saleRate", label = "Sale rate", width = 64, justify = "RIGHT", tsm = true },
@@ -791,6 +818,8 @@ local function StockTooltip(tooltip, item)
     if item.cost and item.cost > 0 then
         tooltip:AddDoubleLine("Cost you", Money(item.cost) .. " each", 0.8, 0.8, 0.8, 1, 1, 1)
     end
+    local price = item.worthFrom == "ah" and addon:GetMarketPrice(item.itemID)
+    if price then tooltip:AddDoubleLine("AH price", Money(price) .. " each", 0.8, 0.8, 0.8, 1, 1, 1) end
     tooltip:AddLine(WORTH_FROM[item.worthFrom] or "No price: not counted.", 0.6, 0.6, 0.6, true)
     addon:ClickHint(tooltip, "Click to open its page.")
     addon:ShiftClickHint(tooltip, "Shift-click to search the AH for it (or link it in chat)")
@@ -891,14 +920,26 @@ local function CreatePage(parent)
     end)
 
     -- Tiles
-    local tileWidth = (WIDTH - 4 * 10) / 5
     page.tiles = {}
     for i = 1, 5 do
-        local tile = UI.StatTile(page, i == 5 and "highlight" or "panel")
-        tile:SetWidth(tileWidth)
-        tile:SetPoint("TOPLEFT", (i - 1) * (tileWidth + 10), -52)
-        page.tiles[i] = tile
+        page.tiles[i] = UI.StatTile(page, i == 5 and "highlight" or "panel")
     end
+    -- Laid out across the width, without the ones left out (Usual price
+    -- and Sold per day with no data yet; declutter S22, user 2026-12-27)
+    function page:LayoutTiles(shown)
+        local list = {}
+        for i, tile in ipairs(page.tiles) do
+            tile:SetShown(shown[i] ~= false)
+            if shown[i] ~= false then table.insert(list, tile) end
+        end
+        local width = (WIDTH - (#list - 1) * 10) / #list
+        for i, tile in ipairs(list) do
+            tile:ClearAllPoints()
+            tile:SetWidth(width)
+            tile:SetPoint("TOPLEFT", (i - 1) * (width + 10), -52)
+        end
+    end
+    page:LayoutTiles({})
 
     local panelTop = -52 - 76 - GAP
     local panelWidth = (WIDTH - 2 * GAP) / 3
@@ -911,6 +952,9 @@ local function CreatePage(parent)
     local costsTitle = UI.Text(costs, "heading")
     costsTitle:SetPoint("TOPLEFT", 16, -14)
     costsTitle:SetText("What it costs")
+    -- The other costs (estimated, worst case, break-even made now) in its
+    -- hover (declutter S22)
+    UI.SetTooltip(costs, function(tooltip) if page.costTip then page.costTip(tooltip) end end)
     page.costRows = { CostRow(costs, -44), CostRow(costs, -94), CostRow(costs, -144), CostRow(costs, -194),
                       CostRow(costs, -244) }
     page.concNote = UI.Text(costs, "small", "conc")
@@ -1222,6 +1266,7 @@ local function CreatePage(parent)
         else
             t[2]:Set("Usual price", "-", "dim", string.format("needs 5 days (%d so far)", d.historyDays or 0))
         end
+        local usualShown = insight ~= nil or (region and (region.sold or region.long or region.listed)) ~= nil
         t[2].tooltip = function(tooltip)
             tooltip:AddLine("Usual price", 1, 1, 1)
             if region then
@@ -1268,6 +1313,7 @@ local function CreatePage(parent)
             t[3]:Set("Sold per day", addon:FormatDemand(d.demand), addon:DemandColor(d.demand, d.itemID),
                 d.demand and demandNote or "no sales data")
         end
+        page:LayoutTiles({ [2] = usualShown, [3] = (sellLevel or d.demand) and true or false })
         t[3].tooltip = function(tooltip)
             if sellLevel then
                 tooltip:AddLine("Sells", 1, 1, 1)
@@ -1366,7 +1412,12 @@ local function CreatePage(parent)
             row:Set("Profit each now", Signed(profit), addon:MoneyColor(profit),
                 Roi(profit / cost * 100) .. " ROI. AH price after the 5% cut, minus " .. costText)
         end
+        page.costTip = nil
         if d.recipe and not d.material then
+            -- Two lines: what yours cost (or one made now, none made yet)
+            -- and Profit each now; the other costs in the box's hover
+            -- (declutter S22, user 2026-12-27: two break-evens and three
+            -- costs read as too much)
             if d.yours then
                 -- How many it averages: more held than crafts recorded (some
                 -- bought) names the crafts instead
@@ -1381,27 +1432,31 @@ local function CreatePage(parent)
                 end
                 r[1]:Set("Yours cost you", Money(d.yours), "text", note)
             else
-                r[1]:Set("Yours cost you", "-", "dim", "not crafted yet")
+                r[1]:Set("Estimated", d.estimated and (Money(d.estimated) .. (d.partial and "+" or "")) or "-", "text",
+                    "one made now, at today's prices")
             end
-            -- Forever: no procs, so no stats to name and no worst case
-            r[2]:Set("Estimated", d.estimated and (Money(d.estimated) .. (d.partial and "+" or "")) or "-", "text",
-                addon.isForever and "one made now, at today's prices" or StatsText(d.stats, d.finishing))
-            if addon.isForever then
-                r[3]:Set(nil)
-            else
-                r[3]:Set("Worst case", d.worst and Money(d.worst) or "-", "muted", "one made now, with no procs or finishing reagents")
-            end
-            -- Held ones at what they cost, else what the next ones will
-            if d.yours and (d.have or 0) > 0 then ProfitNow(r[4], d.yours, "what yours cost")
-            else ProfitNow(r[4], d.estimated, "the estimated cost") end
-            -- The break-even of one made now, when the Break-even tile is
-            -- the held ones': it was only in that tile's hover (Idea Board,
-            -- user 2026-10-29; Reddit feedback: held vs made now)
-            if d.breakEven and d.breakEvenFrom ~= "estimated" and d.estimated then
-                r[5]:Set("Break-even, made now", Money(d.estimated / (1 - AH_CUT)) .. (d.partial and "+" or ""),
-                    "gold", "for the next ones you make, after the AH cut")
-            else
-                r[5]:Set(nil)
+            if d.yours and (d.have or 0) > 0 then ProfitNow(r[2], d.yours, "what yours cost")
+            else ProfitNow(r[2], d.estimated, "the estimated cost") end
+            r[3]:Set(nil)
+            r[4]:Set(nil)
+            r[5]:Set(nil)
+            page.costTip = function(tooltip)
+                tooltip:AddLine("What it costs", 1, 1, 1)
+                if d.yours and d.estimated then
+                    tooltip:AddDoubleLine("Estimated", Money(d.estimated) .. (d.partial and "+" or ""), 0.8, 0.8, 0.8, 1, 1, 1)
+                    tooltip:AddLine("    " .. (addon.isForever and "one made now, at today's prices" or StatsText(d.stats, d.finishing)),
+                        0.6, 0.6, 0.6, true)
+                end
+                if not addon.isForever and d.worst then
+                    tooltip:AddDoubleLine("Worst case", Money(d.worst), 0.8, 0.8, 0.8, 1, 1, 1)
+                    tooltip:AddLine("    one made now, with no procs or finishing reagents", 0.6, 0.6, 0.6, true)
+                end
+                -- The break-even of one made now, when the tile is the held ones'
+                if d.breakEven and d.breakEvenFrom ~= "estimated" and d.estimated then
+                    tooltip:AddDoubleLine("Break-even, made now", Money(d.estimated / (1 - AH_CUT)) .. (d.partial and "+" or ""),
+                        0.8, 0.8, 0.8, 1, 0.82, 0)
+                end
+                if tooltip:NumLines() <= 1 then tooltip:Hide() end
             end
         else
             r[5]:Set(nil)
@@ -1414,17 +1469,18 @@ local function CreatePage(parent)
             -- Gathered ones at their AH price, like every cost (2026-10-11)
             r[1]:Set("Yours cost you", d.paid and Money(d.paid) or "-", d.paid and "text" or "dim",
                 d.paid and ("average of what you " .. table.concat(how, " and ")) or "nothing bought yet")
-            r[2]:Set("AH price now", d.price and Money(d.price) or "-", "text", d.priceText)
-            ProfitNow(r[3], d.paid, "what yours cost")
+            -- AH price is the tile's (declutter S22)
+            ProfitNow(r[2], d.paid, "what yours cost")
             -- Not when tiers share the name: sales are saved by name, so the
             -- gold glass page said 9.68g (the silver ones') next to 98g
             local got = not d.sharedName and addon:GetOwnSalePrice(d.name)
             if got then
-                r[4]:Set("Your sales got", Money(got), "text",
+                r[3]:Set("Your sales got", Money(got), "text",
                     string.format("each, after the AH cut, last %d days", addon.OWN_SALES_DAYS))
             else
-                r[4]:Set(nil)
+                r[3]:Set(nil)
             end
+            r[4]:Set(nil)
         end
         page.concNote:SetText(d.concentration
             and string.format("This tier needs %d concentration per craft.", d.concentration) or "")
@@ -1759,7 +1815,17 @@ local function Refresh(v, state)
                     subtitle = subtitle .. " · " .. addon:Colorize(boards.heldSell .. " to sell now", "profit")
                 end
             end
-            board:Set(boards[key], subtitle)
+            local items = boards[key]
+            if key == "recent" then
+                subtitle = ""
+                items = {}
+                for _, e in ipairs(GoldsmithDB.ui2.recentItems or {}) do
+                    table.insert(items, { name = e.name, itemID = e.itemID,
+                        price = e.itemID and addon:GetMarketPrice(e.itemID) or nil,
+                        have = e.itemID and (addon:GetStock(e.itemID)) or 0 })
+                end
+            end
+            board:Set(items, subtitle)
             loading:Done(board)
         end
         -- What clicks do is in the window's click legend (Legend below)

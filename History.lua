@@ -513,7 +513,8 @@ local function Refresh(view, state)
     view.itemChip:SetShown(view.item ~= nil)
     if view.item then
         view.itemChip:SetLabel("Item: " .. view.item .. "   x")
-        local room = (view.parent:GetWidth() or 0) - view.searchBox:GetWidth() - view.dates:GetWidth() - 36
+        -- Less the Filtered chip at the row's end (the item is a filter)
+        local room = (view.parent:GetWidth() or 0) - view.searchBox:GetWidth() - view.dates:GetWidth() - 36 - 210
         local label = view.itemChip.label
         local want = (label.GetUnboundedStringWidth and label:GetUnboundedStringWidth() or label:GetStringWidth()) + 20
         view.itemChip:SetWidth(math.max(math.min(want, room > 0 and room or want), 80))
@@ -656,6 +657,9 @@ local function Legend()
 end
 
 addon:RegisterView("history", { create = Create, refresh = Refresh, reset = Reset, filters = Filters,
-    legend = Legend, ownLoading = true })
+    legend = Legend, ownLoading = true,
+    -- The Filtered chip at the search row's right end, as on Crafts (user,
+    -- 2026-12-26: "bring the filter reset down")
+    filterChipSpot = function(v) return v.parent end })
 
 _G.Goldsmith = addon

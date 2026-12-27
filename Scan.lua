@@ -81,6 +81,8 @@ local PANEL_WIDTH = 280
 
 local run       -- the scan in progress: { phase, method, started, neutral, ... }
 local ahOpen = false
+local autoScanComing = false    -- the auto scan starts once AUTO_DELAY is up (AutoScanComing)
+local visit = 0                 -- AH visits, so a timer from an earlier one does nothing
 -- Forever: the neutral AH (Booty Bay, Gadgetzan, Everlook) is a market of
 -- its own, beside your faction's. Its scans and searches went into your
 -- prices (user, 2026-11-24). Told by the auctioneer: UnitFactionGroup
@@ -97,7 +99,10 @@ local function ScanGroup()
     local group = addon:RealmGroup()
     local neutral
     if run then neutral = run.neutral else neutral = neutralAH end
-    if group and neutral then return group .. "|neutral" end
+    -- Apart even with no realm name known: both AHs came out nil, and the
+    -- neutral AH's scans were held against the faction AH's count (GitHub
+    -- #9, tflo, 2026-12-22)
+    if neutral then return (group or "") .. "|neutral" end
     return group
 end
 
@@ -329,6 +334,11 @@ local function Finish(prices, auctions, method)
         usual = short and last.items or nil
     end
     if items > 0 then RecordScanItems(method, items) end
+    -- No scan kept for this AH: one with items beats none, so it's used
+    -- ("the last scan (none) is kept", every time; GitHub #9). A full scan
+    -- still pages first, which may get the rest.
+    local paging = method == "full" and run and not run.borrowed and ahOpen
+    if short and not last and not paging then short = false end
     if items == 0 or short then
         -- Nothing came back: keep the last scan as it was. What happened is
         -- kept (GoldsmithDB.scanFail): one failed with nothing to say why
@@ -623,6 +633,14 @@ function addon:IsScanning()
     return run ~= nil
 end
 
+-- The AH just opened and the auto scan starts in a moment (AUTO_DELAY):
+-- Buy next waits too, or its price request went out just before the scan
+-- and got no answer (user, 2026-12-26: "clicked too early ... sometimes it
+-- doesn't work the first time")
+function addon:AutoScanComing()
+    return autoScanComing
+end
+
 -- auto: opening the AH started it (no message when it can't)
 function addon:ScanAH(auto)
     if run then
@@ -672,16 +690,25 @@ events:SetScript("OnEvent", function(_, event, added)
     if event == "AUCTION_HOUSE_SHOW" then
         ahOpen = true
         neutralAH = addon.isForever and UnitExists("npc") and UnitFactionGroup("npc") == nil or false
-        UpdatePanel()
-        if addon:Setting("ahScan") and addon:Setting("autoScan") then
+        autoScanComing = false
+        local scan = LastScan(neutralAH)
+        local last = scan and scan.time
+        if addon:Setting("ahScan") and addon:Setting("autoScan") and (not last or time() - last >= AUTO_AFTER) then
+            autoScanComing = true
+            visit = visit + 1
+            local thisVisit = visit
             C_Timer.After(AUTO_DELAY, function()
-                local scan = LastScan(neutralAH)
-                local last = scan and scan.time
+                if visit ~= thisVisit then return end
+                autoScanComing = false
+                scan = LastScan(neutralAH)
+                last = scan and scan.time
                 if ahOpen and not run and (not last or time() - last >= AUTO_AFTER) then addon:ScanAH(true) end
             end)
         end
+        UpdatePanel()
     elseif event == "AUCTION_HOUSE_CLOSED" then
         ahOpen = false
+        autoScanComing, visit = false, visit + 1
         neutralAH = false -- a scan still reading keeps its own (run.neutral)
         -- Reading carries on (the listings are already here); waiting and
         -- paging need the AH open

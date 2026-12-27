@@ -378,7 +378,9 @@ local function Close(frame, event, ...)
     B.Fire(event, ...)
     B.Advance(1)
 end
-function B.OpenAH() world.auctionHouseOpen = true Open(AuctionHouseFrame, "AUCTION_HOUSE_SHOW") end
+-- Then past Buy next's wait as the AH opens (OPEN_SETTLE, Shop.lua; 2 s in all,
+-- under the auto scan's 3)
+function B.OpenAH() world.auctionHouseOpen = true Open(AuctionHouseFrame, "AUCTION_HOUSE_SHOW") B.Advance(1) end
 function B.CloseAH() world.auctionHouseOpen = false Close(AuctionHouseFrame, "AUCTION_HOUSE_CLOSED") end
 function B.OpenMail()
     world.mailOpen = true

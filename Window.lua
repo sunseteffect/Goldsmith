@@ -967,6 +967,18 @@ function addon:CreateWindow()
     UI.Style(filterChip, "highlight", "borderGold")
     filterChip:HookScript("OnLeave", function(self) self:SetBackdropBorderColor(addon:Color("borderGold")) end)
     filterChip.label:SetTextColor(addon:Color("gold"))
+    -- The x apart from the text, so a long label cut short ("Only Moxa
+    -- Deep...") keeps it: the x says what a click does, the text is seldom
+    -- read (user, 2026-12-26)
+    filterChip.x = UI.Text(filterChip, "button", "gold", "RIGHT")
+    filterChip.x:SetPoint("RIGHT", -10, 0)
+    filterChip.x:SetText("x")
+    filterChip.label:ClearAllPoints()
+    filterChip.label:SetPoint("LEFT", 8, 0)
+    filterChip.label:SetPoint("RIGHT", filterChip.x, "LEFT", -6, 0)
+    filterChip.label:SetWordWrap(false)
+    filterChip:HookScript("OnEnter", function(self) self.x:SetTextColor(1, 1, 1) end)
+    filterChip:HookScript("OnLeave", function(self) self.x:SetTextColor(addon:Color("gold")) end)
     filterChip:SetPoint("RIGHT", settingsButton, "LEFT", -8, 0)
     -- Forever's tabs reach the Settings button (the trade company's long
     -- name): the chip covered History (user, 2026-11-20). It goes in the
@@ -1181,6 +1193,7 @@ function addon:CreateWindow()
     -- Where the chip goes: a tab can put it at the right end of its search
     -- row (def.filterChipSpot returns that row's frame; user, 2026-12-25),
     -- else the header
+    local FILTER_CHIP_MOST = 200
     local function PlaceFilterChip()
         local screen = created[ui.tab]
         local spot = screen and screen.def.filterChipSpot and screen.def.filterChipSpot(screen.view)
@@ -1213,7 +1226,11 @@ function addon:CreateWindow()
         if #filters > 0 then
             PlaceFilterChip()
             filterChip:SetLabel("Filtered: " .. filters[1].label
-                .. (#filters > 1 and (" +" .. (#filters - 1)) or "") .. "   x")
+                .. (#filters > 1 and (" +" .. (#filters - 1)) or ""))
+            -- As wide as its text, up to FILTER_CHIP_MOST
+            local label = filterChip.label
+            local text = label.GetUnboundedStringWidth and label:GetUnboundedStringWidth() or label:GetStringWidth()
+            filterChip:SetWidth(math.max(math.min(text + 8 + 6 + filterChip.x:GetStringWidth() + 10, FILTER_CHIP_MOST), 80))
         end
     end
 

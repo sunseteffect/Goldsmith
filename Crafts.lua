@@ -1030,7 +1030,7 @@ end
 
 -- Planner
 
-local METHOD_COLORS = { Buy = "text", Vendor = "gold", Craft = "profit", Mill = "profit" }
+local METHOD_COLORS = { Buy = "text", Neutral = "text", Vendor = "gold", Craft = "profit", Mill = "profit" }
 -- "Milling", "Prospecting", "Crushing"
 local function Gerund(verb)
     return (verb:gsub("e$", "")) .. "ing"
@@ -1038,6 +1038,7 @@ end
 
 local METHOD_LABELS = {
     { key = "buy",    method = "Buy",    label = "Buy on the AH" },
+    { key = "neutral", method = "Neutral", label = "Buy at the neutral AH" },
     { key = "craft",  method = "Craft",  label = "Craft it" },
     { key = "mill",   method = "Mill",   label = "Mill it" },
     { key = "vendor", method = "Vendor", label = "Buy from vendor" },
@@ -1162,6 +1163,11 @@ local function FillPlanRow(row, node)
             table.insert(parts, addon:Colorize(string.format("a craft needs %d concentration", node.concNote.perCraft), "warning"))
         end
         if #parts > 0 then extra = addon:Colorize("  · ", "dim") .. addon:Colorize(table.concat(parts, ", "), "gold") end
+    elseif node.options and node.options.craft and node.options.craft.maker and best and best ~= node.options.craft
+        and node.options.craft.unit < best.unit and node.toGet > 0 then
+        -- Cheaper made on another character, but it saves too little for
+        -- the trip (Planner.lua's ALT_CRAFT_MARGIN): bought, and said so
+        extra = addon:Colorize("  · ", "dim") .. addon:Colorize("cheaper on " .. CharName(node.options.craft.maker), "muted")
     elseif best and best.method == "Mill" and best.elsewhere ~= nil and node.toGet > 0 then
         -- Your pick: salvaged on another character (Planner.lua)
         extra = addon:Colorize("  · ", "dim") .. addon:Colorize("on " .. (best.elsewhere and CharName(best.elsewhere)
@@ -1192,7 +1198,12 @@ local function FillPlanRow(row, node)
             cells.source:SetTextColor(addon:Color("muted"))
         else
             cells.source:SetText((best.verb or best.method) .. (node.options.override and "*" or ""))
-            cells.source:SetTextColor(addon:Color(METHOD_COLORS[best.method] or "text"))
+            -- Your pick costing more than the cheapest way: orange, so it's
+            -- seen (user, 2026-12-27: "make sure ... the screen communicates
+            -- that the cheapest option is not selected")
+            local costsMore = node.options.override and node.options.cheapest and best ~= node.options.cheapest
+                and best.unit > node.options.cheapest.unit
+            cells.source:SetTextColor(addon:Color(costsMore and "warning" or METHOD_COLORS[best.method] or "text"))
         end
         -- What you hold at what you paid (NodeCost, Planner.lua)
         local unit = node.paidTotal and node.need > 0 and node.paidTotal / node.need or best.unit
@@ -1295,10 +1306,14 @@ local function PlanTooltip(tooltip, node)
             -- Picked for the materials you hold, not price (Planner.lua)
             local held = ((o.craftHeld and option == o.craft) or (o.millHeld and option == o.mill))
                 and o.buy and o.buy.unit < option.unit
-            table.insert(tags, held and "you have the materials" or (cheaperElsewhere and "cheapest here") or "cheapest")
+            table.insert(tags, held and "you have the materials" or (cheaperElsewhere and "cheapest here")
+                or (o.savesTooLittle and "best" or "cheapest"))
         end
         if node.heldTooFew and option == o.mill then table.insert(tags, "you hold too few") end
-        if o.override and node.best == option then table.insert(tags, "your choice") end
+        if o.override and node.best == option then table.insert(tags, o.remembered and "your pick, every plan" or "your choice") end
+        if o.savesTooLittle == option or (node.altTooLittle and option == o.craft) then
+            table.insert(tags, option.maker and ("on " .. CharName(option.maker) .. ", saves too little") or "saves under 10%")
+        end
         Line(tooltip, "  " .. label, Money(option.unit) .. (#tags > 0 and ("  (" .. table.concat(tags, ", ") .. ")") or ""),
             cheapest == option and "profit" or nil)
         -- Wrapped text loses the indent, so details come as short lines
@@ -1375,8 +1390,11 @@ local function PlanTooltip(tooltip, node)
             math.floor(craftable + 0.5), math.ceil(node.toGet - 0.0001), node.concNote.perCraft), "warning")
     end
     if o.override and o.cheapest and node.best ~= o.cheapest then
-        Note(tooltip, string.format("Your choice (%s) costs %s more here", node.best.verb or node.best.method,
-            Money((node.best.unit - o.cheapest.unit) * node.need)), "warning")
+        local extra = (node.best.unit - o.cheapest.unit) * node.need
+        if extra > 0.5 then
+            Note(tooltip, string.format(o.remembered and "Your pick for every plan (%s) costs %s more here."
+                or "Your choice (%s) costs %s more here.", node.best.verb or node.best.method, Money(extra)), "warning")
+        end
     end
     if node.finishing and node.finishingChoice then
         FinishingTooltip(tooltip, node.finishingChoice)
@@ -1420,7 +1438,9 @@ local function PlanMenu(node, screen)
                 local isCheapest = option == cheapest
                 if isCheapest then
                     text = text .. (held and ", best: you have the materials"
-                        or (cheaperElsewhere and ", cheapest here") or ", cheapest")
+                        or (cheaperElsewhere and ", cheapest here") or (o.savesTooLittle and ", best") or ", cheapest")
+                elseif o.savesTooLittle == option or (node.altTooLittle and option == o.craft) then
+                    text = text .. (option.maker and (", on " .. CharName(option.maker) .. ", saves too little") or ", saves under 10%")
                 end
                 root:CreateRadio(text,
                     function() return o.override == m.method or (o.override == nil and isCheapest) end,
@@ -1428,6 +1448,7 @@ local function PlanMenu(node, screen)
                         local choices = screen:Choices(true)
                         choices[node.itemID] = (not isCheapest) and m.method or nil
                         if choices.salvageFrom then choices.salvageFrom[node.itemID] = nil end
+                        addon:RememberMaterialPick(node.itemID, (not isCheapest) and m.method or nil)
                         screen:ChoicesChanged()
                     end)
             end
@@ -1457,6 +1478,7 @@ local function PlanMenu(node, screen)
                         choices[node.itemID] = "Mill"
                         choices.salvageFrom = choices.salvageFrom or {}
                         choices.salvageFrom[node.itemID] = m.herbID
+                        addon:RememberMaterialPick(node.itemID, "Mill")
                         screen:ChoicesChanged()
                     end)
             end
@@ -1478,6 +1500,14 @@ local function PlanMenu(node, screen)
         root:CreateButton("Reset my choices", function()
             local choices = screen:Choices()
             if choices then wipe(choices) end
+            -- The picks remembered for this plan's materials too
+            local function Forget(nodes)
+                for _, n in ipairs(nodes or {}) do
+                    addon:RememberMaterialPick(n.itemID, nil)
+                    Forget(n.children)
+                end
+            end
+            Forget(screen.current and screen.current.nodes)
             if GoldsmithDB.ui2.useHeldGold then wipe(GoldsmithDB.ui2.useHeldGold) end
             screen:ChoicesChanged()
         end)
@@ -2178,6 +2208,22 @@ local function CraftState(p, tierInfo, plan, totals)
         state.label = "On cooldown"
         state.onCooldown = addon:CooldownWarning(recipe.recipeID, cooldown)
         table.insert(state.blockers, state.onCooldown)
+        return state
+    end
+    -- Made by using an item (Salt Shaker, Cooldowns.lua): the game won't
+    -- let an addon's button use it, and the profession window can't make it
+    if addon.IsItemCraft and addon:IsItemCraft(recipe.recipeID) then
+        state.label = "Use " .. (recipe.name or "the item")
+        -- Where it is (user, 2026-12-27: "like in your bag or in your
+        -- bank"). The recipe has the item's name. Not found: nothing said.
+        local where = ""
+        if recipe.name then
+            local okBags, bags = pcall(C_Item.GetItemCount, recipe.name, false)
+            local okAll, all = pcall(C_Item.GetItemCount, recipe.name, true)
+            if okBags and (bags or 0) > 0 then where = " It's in your bags."
+            elseif okAll and (all or 0) > 0 then where = " It's in your bank." end
+        end
+        table.insert(state.blockers, string.format("Right-click your %s to make it.%s", recipe.name or "item", where))
         return state
     end
     -- Short on concentration: said before "Open Alchemy", which would only
@@ -3525,7 +3571,7 @@ local function CreatePlanScreen(parent)
         end
         local spendText = #plan.buyAH == 0 and "Nothing to buy on the AH"
             or string.format("Buy on the AH: %d item%s, about %s",
-            #plan.buyAH, #plan.buyAH == 1 and "" or "s", Money(spend))
+            #plan.buyAH, #plan.buyAH == 1 and "" or "s", Money(spend)) .. addon:NeutralCountText(plan.buyAH)
         if live > 0 then spendText = spendText .. string.format(" (%d priced from live listings)", live) end
         if short then spendText = spendText .. ". Not enough listed for all of it." end
         screen.spendLine:SetText(spendText)

@@ -697,7 +697,7 @@ local function Refresh(v)
         end
         local text = #q.buyAH == 0 and "Nothing to buy on the AH"
             or string.format("Buy on the AH: %d item%s, about %s", #q.buyAH, #q.buyAH == 1 and "" or "s",
-                Money(q.spend))
+                Money(q.spend)) .. addon:NeutralCountText(q.buyAH)
         if live > 0 then text = text .. string.format(" (%d priced from live listings)", live) end
         if short then text = text .. ". Not enough listed for all of it." end
         if not q.mine then

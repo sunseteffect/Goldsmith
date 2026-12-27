@@ -242,6 +242,120 @@ local function UpdateSoon()
 end
 
 local events = CreateFrame("Frame")
+-- Vendors learned as you visit them (user, 2026-12-27: "learn the vendors
+-- as you go for now because it is cheap"): who, where they stand and what
+-- they sell for gold, in GoldsmithDB.vendors by NPC ID. The queue panel's
+-- stops say where to buy a vendor material and can set a map waypoint.
+-- Limited-supply items count too (they come back).
+local visiting -- the vendor whose window is open (NPC ID)
+local onTrip = false -- it was the pinned one
+local function NpcID(guid)
+    if type(guid) ~= "string" then return nil end
+    local kind, _, _, _, _, id = strsplit("-", guid)
+    if kind ~= "Creature" and kind ~= "Vehicle" then return nil end
+    return tonumber(id)
+end
+function addon:LearnVendor()
+    local ok, guid = pcall(UnitGUID, "npc")
+    local npcID = ok and NpcID(guid)
+    if not npcID then return end
+    local items = {}
+    for itemID in pairs(VendorItems()) do items[itemID] = true end
+    if not next(items) then return end
+    local mapID = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    local pos = mapID and C_Map.GetPlayerMapPosition and C_Map.GetPlayerMapPosition(mapID, "player")
+    local x, y
+    if pos then
+        if pos.GetXY then x, y = pos:GetXY() else x, y = pos.x, pos.y end
+    end
+    GoldsmithDB.vendors = GoldsmithDB.vendors or {}
+    GoldsmithDB.vendors[npcID] = {
+        npcID = npcID, name = UnitName("npc"), mapID = mapID, x = x, y = y,
+        zone = GetZoneText and GetZoneText() or nil,
+        faction = UnitFactionGroup and UnitFactionGroup("npc") or nil,
+        items = items, seen = time(),
+    }
+end
+
+-- Vendors shipped with Goldsmith (VendorsForever.lua, Forever only), in
+-- the shape of a learned one, made once. A vendor you've visited replaces
+-- its shipped entry.
+local shipped
+local function Shipped()
+    if shipped then return shipped end
+    shipped = {}
+    if not addon.isForever then return shipped end
+    for npcID, s in pairs(addon.shippedVendors or {}) do
+        local items = {}
+        for _, itemID in ipairs(s.i or {}) do items[itemID] = true end
+        shipped[npcID] = { npcID = npcID, name = s.n, mapID = s.m, x = s.x, y = s.y, zone = s.z,
+            faction = s.f, items = items, shipped = true }
+    end
+    return shipped
+end
+
+-- Capitals by map (Forever's, then retail's): a neutral vendor standing in
+-- one is out of reach for the other side (user, 2026-12-27: a neutral
+-- goblin in Stormwind, "stormwind makes me believe that is alliance")
+local CITY_SIDE = {
+    [1453] = "Alliance", [1455] = "Alliance", [1457] = "Alliance",
+    [1454] = "Horde", [1456] = "Horde", [1458] = "Horde",
+    [84] = "Alliance", [87] = "Alliance", [89] = "Alliance", [103] = "Alliance",
+    [85] = "Horde", [88] = "Horde", [90] = "Horde", [110] = "Horde",
+}
+
+-- The vendor to buy an item from: one on your side (or neutral) in the
+-- zone you're in, else the one you visited last (shipped ones count as
+-- never visited). Nil if none is known.
+function addon:VendorFor(itemID)
+    local best, bestScore
+    local mapHere = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    local zoneHere = GetZoneText and GetZoneText()
+    local mine = UnitFactionGroup and UnitFactionGroup("player")
+    local learned = GoldsmithDB.vendors or {}
+    local function Consider(npcID, v)
+        v.npcID = v.npcID or npcID
+        local faction = v.faction ~= "Neutral" and v.faction or CITY_SIDE[v.mapID]
+        local side = faction == nil or faction == mine
+        if v.items and v.items[itemID] and side then
+            local score = (v.seen or 0) + ((v.mapID and v.mapID == mapHere) and 1e10 or 0)
+                + ((v.zone and v.zone == zoneHere) and 1e9 or 0)
+            if not bestScore or score > bestScore then best, bestScore = v, score end
+        end
+    end
+    for npcID, v in pairs(learned) do Consider(npcID, v) end
+    for npcID, v in pairs(Shipped()) do
+        if not learned[npcID] then Consider(npcID, v) end
+    end
+    return best
+end
+
+-- "Kaelyn, Orgrimmar"
+function addon:VendorPlace(v)
+    if not v then return nil end
+    return (v.name or "A vendor") .. (v.zone and v.zone ~= "" and (", " .. v.zone) or "")
+end
+
+-- A map waypoint to a vendor: the game's own pin, else TomTom, else its
+-- coordinates in chat
+function addon:SetVendorWaypoint(v)
+    if not (v and v.mapID and v.x and v.y) then return false end
+    local ok = C_Map and C_Map.SetUserWaypoint and UiMapPoint and UiMapPoint.CreateFromCoordinates and pcall(function()
+        C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(v.mapID, v.x, v.y))
+        if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then C_SuperTrack.SetSuperTrackedUserWaypoint(true) end
+    end)
+    if ok then
+        addon:Notify("info", "Waypoint set: %s.", addon:VendorPlace(v))
+        return true
+    end
+    if TomTom and TomTom.AddWaypoint then
+        pcall(TomTom.AddWaypoint, TomTom, v.mapID, v.x, v.y, { title = v.name })
+        return true
+    end
+    addon:Notify("info", "%s: %.1f, %.1f.", addon:VendorPlace(v), v.x * 100, v.y * 100)
+    return true
+end
+
 for _, event in ipairs({ "MERCHANT_SHOW", "MERCHANT_CLOSED", "MERCHANT_UPDATE", "BAG_UPDATE_DELAYED" }) do
     events:RegisterEvent(event)
 end
@@ -250,9 +364,24 @@ events:SetScript("OnEvent", function(_, event)
         CreatePanel()
         -- The vendor's list fills in a moment after the window opens
         C_Timer.After(0.2, Update)
+        C_Timer.After(0.5, function() pcall(addon.LearnVendor, addon) end)
+        -- At the pinned vendor: the pin's done its job (user, 2026-12-27:
+        -- "make sure the pin goes away after interacting with the npc")
+        local ok, guid = pcall(UnitGUID, "npc")
+        visiting = ok and NpcID(guid) or nil
+        onTrip = visiting ~= nil and visiting == addon.pinnedVendor
+        if onTrip and addon.ClearVendorPin then addon:ClearVendorPin() end
     elseif event == "MERCHANT_CLOSED" then
         buyingNow = false
         if panel then panel:Hide() end
+        -- Then the next vendor still needed, if any (after the bags settle)
+        -- Only on a trip you started (ticking Directions, or a vendor
+        -- line's click): any vendor visit doesn't start one
+        local was, trip = visiting, onTrip
+        visiting, onTrip = nil, false
+        if trip and addon.PinNextVendor and not addon.pinnedVendor then
+            C_Timer.After(1, function() if not addon.pinnedVendor then addon:PinNextVendor(was) end end)
+        end
     elseif MerchantFrame and MerchantFrame:IsShown() and not buyingNow then
         UpdateSoon()
     end

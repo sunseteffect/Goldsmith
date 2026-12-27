@@ -4,6 +4,8 @@
 local bench = dofile(BENCH_DIR .. "bench.lua")
 local AZEROOT, TEA = 236774, 1226197
 local db = bench.LoadSaved()
+-- No auto scan on opening the AH: Buy next waits for it
+db.settings.autoScan = false
 db.settings.buyOver = 0
 db.inMail["Mysticmead-Sargeras"] = {}
 db.queues["Mysticmead-Sargeras"] = { { recipeID = TEA, quantity = 8, made = 0, added = os.time() } }

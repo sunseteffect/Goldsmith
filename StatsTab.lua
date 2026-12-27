@@ -273,6 +273,35 @@ local function RecordRows(s)
             Pair(t, CharName(s.richest.key), Money(s.richest.money))
         end })
     end
+    -- Best ROI and fastest seller, moved from the Items tab's boards
+    -- (user, 2026-12-27, declutter S23): the top one here, the top 8 in
+    -- the hover, a click opens the top one's page
+    local boards = addon:GetItemBoards("All", "all")
+    local function ItemRecord(label, list, valueOf, explain)
+        local top = list and list[1]
+        if not top then
+            table.insert(rows, { label, "-", "muted", tooltip = function(t)
+                White(t, label)
+                Grey(t, explain)
+            end })
+            return
+        end
+        table.insert(rows, { label, top.name .. "  " .. addon:Colorize(valueOf(top), "profit"), "text",
+            tooltip = function(t)
+                White(t, label)
+                Grey(t, explain)
+                for i, item in ipairs(list) do Pair(t, i .. ". " .. item.name, valueOf(item)) end
+                addon:ClickHint(t, "Click to open " .. top.name .. "'s page.")
+            end,
+            onClick = function()
+                if top.disenchant then return end
+                addon:OpenItem(top.name, top.itemID)
+            end })
+    end
+    ItemRecord("Best ROI", boards.roi, function(i) return Roi(i.roi) end,
+        "Profit as a share of what the items cost you. Sold at least twice; only sales that cost something.")
+    ItemRecord("Fastest seller", boards.fastest, function(i) return addon:FormatDemand(i.perDay) .. " a day" end,
+        "How many you sell a day.")
     return rows
 end
 
@@ -494,6 +523,9 @@ local function CreateRow(section)
     row.line:SetHeight(1)
     row:EnableMouse(true)
     row:SetScript("OnEnter", function(self) if self.tooltip then self.hover:Show() end end)
+    row:SetScript("OnMouseUp", function(self, button)
+        if button == "LeftButton" and self.onClick then self.onClick() end
+    end)
     row:SetScript("OnLeave", function(self) self.hover:Hide() end)
     UI.SetTooltip(row, function(tooltip) if row.tooltip then row.tooltip(tooltip) end end)
     return row
@@ -522,7 +554,7 @@ local function FillSection(section, rows)
             row.label:SetText("")
             row.value:SetText("")
             row.line:Show()
-            row.tooltip = nil
+            row.tooltip, row.onClick = nil, nil
             y = y - 9
         else
             row:SetHeight(ROW_HEIGHT)
@@ -530,7 +562,7 @@ local function FillSection(section, rows)
             row.label:SetText(data[1])
             row.value:SetText(data[2] or "")
             row.value:SetTextColor(addon:Color(data[3] or "text"))
-            row.tooltip = data.tooltip
+            row.tooltip, row.onClick = data.tooltip, data.onClick
             y = y - ROW_HEIGHT
         end
         row:Show()

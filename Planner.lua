@@ -25,6 +25,20 @@ local MAX_DEPTH = 4
 -- cheaper than the other ways (user, 2026-10-09)
 local MIN_SALVAGE_CASTS = 10
 local SALVAGE_MARGIN = 0.10
+-- Crafting a material (a bar, a bolt) is work too, and slow: it has to save
+-- CRAFT_MARGIN over buying it, not a few copper (user, 2026-12-27: "even if
+-- they are the same price you are better of buying the bar or bolt").
+-- Crafting from what you hold keeps its own preference instead.
+local CRAFT_MARGIN = 0.10
+addon.CRAFT_MARGIN = CRAFT_MARGIN
+-- Made on another character: logging over, crafting and mailing it is a
+-- trip, so it saves more first: ALT_CRAFT_MARGIN each, and ALT_CRAFT_MIN
+-- over the plan (user, 2026-12-27: Liliana made 1 Bolt of Woolen Cloth for
+-- a few silver less, and the queue sat on "Made on Liliana"). A pick still
+-- wins; the row says when it's cheaper there.
+local ALT_CRAFT_MARGIN = 0.25
+addon.ALT_CRAFT_MARGIN = ALT_CRAFT_MARGIN
+local function AltCraftMin() return addon.isForever and 10000 or 250000 end -- 1g on Forever, 25g on retail
 local SalvageCasts -- below, sized for an unlucky run
 
 -- A character's key from their saved table (WithCharacter passes the table)
@@ -310,6 +324,12 @@ GetOptions = function(itemID, name, depth, memo, visiting)
     if ahPrice then
         options.buy = { method = "Buy", unit = ahPrice, ageText = addon:AHPriceAgeText(itemID, true) }
     end
+    -- Forever's neutral AH, with Neutral AH for materials on (GetNeutralPrice)
+    local neutralPrice, neutralTime = addon.GetNeutralPrice and addon:GetNeutralPrice(itemID)
+    if neutralPrice then
+        options.neutral = { method = "Neutral", verb = "Neutral AH", unit = neutralPrice,
+            ageText = addon:WhenText(neutralTime, "today ") }
+    end
 
     -- Craft it
     local recipe = depth < MAX_DEPTH and not visiting[itemID] and FindRecipeForItem(itemID, name)
@@ -489,12 +509,17 @@ GetOptions = function(itemID, name, depth, memo, visiting)
     end
     local cheapestUnit
     -- Vendor first, so it wins a tie with the AH
-    for _, key in ipairs({ "vendor", "buy", "craft", "mill" }) do
+    -- Your own AH before the neutral one, so it wins a tie (no trip)
+    for _, key in ipairs({ "vendor", "buy", "neutral", "craft", "mill" }) do
         local option = options[key]
         -- Salvaging on another character: only when you pick it
         if key == "mill" and option and option.elsewhere ~= nil then option = nil end
         local unit = option and (key == "mill" and option.unit * (1 + SALVAGE_MARGIN) or option.compareUnit or option.unit)
-        if unit and key == "craft" and craftHeld then unit = unit * (1 - HELD_CRAFT_PREFERENCE) end
+        if unit and key == "craft" then
+            option.maker = option.recipe and MakerElsewhere(option.recipe.recipeID, option.crafterKey) or nil
+            unit = craftHeld and not option.maker and unit * (1 - HELD_CRAFT_PREFERENCE)
+                or unit * (1 + (option.maker and ALT_CRAFT_MARGIN or CRAFT_MARGIN))
+        end
         -- The best way that isn't salvaging, for BuildNode's held share
         if option and key ~= "mill" and (not options.otherUnit or unit < options.otherUnit) then
             options.other, options.otherUnit = option, unit
@@ -504,18 +529,54 @@ GetOptions = function(itemID, name, depth, memo, visiting)
             options.cheapest, cheapestUnit = option, unit
         end
     end
+    -- A cheaper way that lost on its margin (crafting or salvaging saves
+    -- too little): the plan says why it isn't picked
+    for _, key in ipairs({ "craft", "mill" }) do
+        local option = options[key]
+        if option and options.cheapest and option ~= options.cheapest and option.unit < options.cheapest.unit
+            and not (key == "mill" and option.elsewhere ~= nil) then
+            options.savesTooLittle = option
+        end
+    end
 
     -- Your own choice (right-click a plan row) wins over the cheapest, if
     -- that way is available for this item. Choices belong to one plan and
     -- its queue entry (WithChoices). memo.ignoreOverrides is used to price
     -- the plan the cheapest way, for comparison.
+    -- A pick is remembered for the material in every plan
+    -- (GoldsmithDB.materialPicks; user, 2026-12-27, from a CurseForge
+    -- request: "instead of clicking each one to set to buy"). The plan's
+    -- own choice comes first.
     local override = not memo.ignoreOverrides and addon.planChoices and addon.planChoices[itemID]
+    local remembered = false
+    if not override and not memo.ignoreOverrides and GoldsmithDB.materialPicks then
+        override = GoldsmithDB.materialPicks[itemID]
+        remembered = override ~= nil
+    end
     local chosen = override and options[string.lower(override)]
     options.best = chosen or options.cheapest
     options.override = chosen and override or nil
+    options.remembered = chosen and remembered or nil
 
     memo[itemID] = options
     return options
+end
+
+-- " (2 at the neutral AH)" for a purchase list with neutral AH items, else ""
+function addon:NeutralCountText(list)
+    local n = 0
+    for _, e in ipairs(list or {}) do if e.neutral then n = n + 1 end end
+    return n > 0 and string.format(" (%d at the neutral AH)", n) or ""
+end
+
+-- Remembers how you get a material in every plan ("Buy", "Craft", "Mill",
+-- "Vendor"), or forgets it (nil: the cheapest way again)
+function addon:RememberMaterialPick(itemID, method)
+    if not itemID then return end
+    local picks = GoldsmithDB.materialPicks or {}
+    picks[itemID] = method
+    GoldsmithDB.materialPicks = next(picks) and picks or nil
+    addon:DataChanged()
 end
 
 -- Making an item from today's prices, as a plan prices it, for the Crafts
@@ -550,7 +611,7 @@ function addon:CraftUnitCost(itemID, name)
         cached = craft and not concentrated and craft.unit or false
         store[itemID] = cached
     end
-    return cached or nil
+    return cached or nil, CRAFT_MARGIN
 end
 
 -- Salvaging for an item (milling, prospecting, butchering) at today's
@@ -899,6 +960,19 @@ local function BuildNode(itemID, name, need, depth, ctx, quality, gold)
     if node.best and node.best.method == "Craft" and node.best.tierRow then
         LimitByConcentration(node, ctx, (GetCraftNumbers(node.best.recipe)))
     end
+    -- On another character, the plan must save ALT_CRAFT_MIN in all, or
+    -- it's bought (unless picked). The row says it's cheaper there.
+    local craft = options.craft
+    if craft and craft.maker and node.best == craft and not options.override and node.toGet > 0 then
+        local buy
+        for _, key in ipairs({ "vendor", "buy", "neutral" }) do
+            local o = options[key]
+            if o and (not buy or o.unit < buy.unit) then buy = o end
+        end
+        if buy and (buy.unit - craft.unit) * node.toGet < AltCraftMin() then
+            node.best, node.cheapest, node.altTooLittle = buy, buy, true
+        end
+    end
     local best = node.best
     -- Made on another character (MakerElsewhere): its materials are theirs
     -- to get on their queue, not this plan's to buy
@@ -966,12 +1040,15 @@ local function CollectPurchases(node, ah, vendor)
         local other = best.split.other
         local map = other.method == "Vendor" and vendor or ah
         map[node.itemID] = map[node.itemID] or { name = node.name, quantity = 0, unit = other.unit,
-                                                 qualityTier = node.qualityTier, tierCount = node.tierCount }
+                                                 qualityTier = node.qualityTier, tierCount = node.tierCount,
+                                                 neutral = other.method == "Neutral" or nil }
         map[node.itemID].quantity = map[node.itemID].quantity + best.split.buyItems
     end
-    if best and best.method == "Buy" then
+    if best and (best.method == "Buy" or best.method == "Neutral") then
+        -- neutral: bought at the neutral AH (Buy next offers it only there)
         ah[node.itemID] = ah[node.itemID] or { name = node.name, quantity = 0, unit = best.unit,
-                                               qualityTier = node.qualityTier, tierCount = node.tierCount }
+                                               qualityTier = node.qualityTier, tierCount = node.tierCount,
+                                               neutral = best.method == "Neutral" or nil }
         ah[node.itemID].quantity = ah[node.itemID].quantity + node.toGet
     elseif best and best.method == "Vendor" then
         vendor[node.itemID] = vendor[node.itemID] or { name = node.name, quantity = 0, unit = best.unit }
@@ -1231,7 +1308,9 @@ function addon:BuildPlan(recipe, quantity, useOnHand, tier, pool)
     -- listings for the full quantity (buying 156 isn't all at the lowest
     -- price); otherwise the unit price times quantity
     for _, entry in ipairs(plan.buyAH) do
-        local liveUnit, enough = addon:GetLiveBuyCost(entry.itemID, entry.quantity)
+        -- Order books are your own AH's: not for what the neutral AH sells
+        local liveUnit, enough
+        if not entry.neutral then liveUnit, enough = addon:GetLiveBuyCost(entry.itemID, entry.quantity) end
         if liveUnit then
             entry.cost = liveUnit * entry.quantity
             entry.live = true

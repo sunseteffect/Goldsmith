@@ -40,11 +40,36 @@ local function AnySecret(...)
     return false
 end
 
+-- A craft made by using an item (Salt Shaker): the recipe's cooldown reads
+-- as nothing, so the item's is asked. Reading it as ready set the saved
+-- cooldown to ready while the game said "Item is not ready yet" (user,
+-- 2026-12-27). The recipe has the item's name; the item has to be in your
+-- bags or bank for the game to know it. nil when ready; nil, true when it
+-- can't tell (the saved cooldown stays).
+local function ReadItem(recipeID)
+    local recipe = GoldsmithDB.recipes[recipeID]
+    local name = recipe and recipe.name
+    if not name then return nil, true end
+    local GetInstant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    local okID, itemID = pcall(GetInstant, name)
+    if not okID or not itemID then return nil, true end
+    local GetCooldown = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
+    if not GetCooldown then return nil, true end
+    local ok, start, duration = pcall(GetCooldown, itemID)
+    if not ok or type(start) ~= "number" or type(duration) ~= "number" then return nil, true end
+    -- Under a minute: the global cooldown, not the item's
+    if start <= 0 or duration < MIN_COOLDOWN then return nil end
+    local left = math.min(math.max(start + duration - GetTime(), 0), duration)
+    if left <= 0 then return nil end
+    return { cd = left, duration = duration }
+end
+
 -- What the game says about a recipe's cooldown now, or nil without any
 -- sign of one: { cd (seconds left), day, charges, maxCharges, chargeSeconds,
 -- duration }. nil, true when the game won't say right now (secret values):
 -- callers leave what's saved alone and read it again later.
 local function Read(recipeID)
+    if addon.IsItemCraft and addon:IsItemCraft(recipeID) then return ReadItem(recipeID) end
     local ok, cd, isDay, charges, maxCharges = pcall(C_TradeSkillUI.GetRecipeCooldown, recipeID)
     if not ok then cd, isDay, charges, maxCharges = nil, nil, nil, nil end
     local chargeInfo
@@ -147,6 +172,11 @@ local function Record(recipeID, info)
             end
             if entry.maxCharges then
                 entry.charges, entry.nextChargeAt = entry.maxCharges, nil
+            elseif addon:IsItemCraft(recipeID) and entry.readyAt and entry.readyAt > time() then
+                -- An item's cooldown may not show after a relog while the
+                -- game still refuses it (user, 2026-12-27: no cooldown on
+                -- the Salt Shaker's tooltip, "Item is not ready yet"): the
+                -- time saved when it was used stands
             else
                 entry.readyAt = time()
             end
@@ -203,6 +233,13 @@ end
 -- isn't known yet is left out until a profession scan finds it.
 function addon:GetCooldowns(prof, includeExcluded)
     local list = {}
+    -- Made from an item (Salt Shaker): its cooldown can be read any time,
+    -- so Cooldowns ready asks it rather than trust what's saved (user,
+    -- 2026-12-27: listed as ready while on cooldown)
+    local mine = addon.char and addon.char.cooldowns
+    for recipeID in pairs(GoldsmithDB.itemCrafts or {}) do
+        if mine and mine[recipeID] then Record(recipeID) end
+    end
     for key, c in pairs(GoldsmithDB.characters) do
         if includeExcluded or addon:IsCharacterIncluded(key) then
             for recipeID, entry in pairs(c.cooldowns or {}) do
@@ -265,7 +302,10 @@ end
 -- Older expansions' recipes count too: a cooldown blocks the craft either way.
 function addon:GetRecipeCooldown(recipeID, charKey, live)
     charKey = charKey or addon.charKey
-    if live and charKey == addon.charKey then Record(recipeID) end
+    -- Made from an item: its cooldown can be read anywhere, so always is
+    if (live or (addon.IsItemCraft and addon:IsItemCraft(recipeID))) and charKey == addon.charKey then
+        Record(recipeID)
+    end
     local c = GoldsmithDB.characters[charKey]
     local entry = c and c.cooldowns and c.cooldowns[recipeID]
     if not entry then return nil end
@@ -330,8 +370,72 @@ local function QueueScan()
     C_Timer.After(SCAN_DELAY, function() ScanOpenProfession(false) end)
 end
 
+-- Crafts made by using an item, not from the profession window (Forever's
+-- Salt Shaker: right-click it with Deeprock Salt in your bags). The game
+-- treats the spell as a recipe, so it was saved when used (Pricing.lua),
+-- but the window never lists it: nobody was marked as knowing it, so it
+-- was missing from Crafts, and a queued one said to log in on someone who
+-- knows it (user, 2026-12-26). Using it proves this character can make it.
+-- Kept in GoldsmithDB.itemCrafts[recipeID] = true, apart from the recipe,
+-- which a later save rebuilds.
+function addon:IsItemCraft(recipeID)
+    return GoldsmithDB.itemCrafts ~= nil and GoldsmithDB.itemCrafts[recipeID] == true
+end
+
+local function MarkItemCraft(recipeID, c)
+    GoldsmithDB.itemCrafts = GoldsmithDB.itemCrafts or {}
+    GoldsmithDB.itemCrafts[recipeID] = true
+    if c.knownRecipes and not c.knownRecipes[recipeID] then
+        c.knownRecipes[recipeID] = true
+        addon.recipesVersion = addon.recipesVersion + 1
+    end
+end
+
+-- A saved recipe's spell cast with no profession window open: an item
+-- used. The queue counts it, as a craft from the window is (Queue.lua).
+local function OnItemCraft(spellID)
+    local recipe = GoldsmithDB.recipes[spellID]
+    if not recipe then return end
+    if not addon:IsItemCraft(spellID) then
+        if ProfessionsFrame and ProfessionsFrame:IsShown() then return end
+        -- Known from the profession window: a craft that went off with the
+        -- window closed, not an item used (user, 2026-12-27: Sulfuric Acid
+        -- said "Right-click your Sulfuric Acid to make it")
+        local known = addon.char.knownRecipes
+        if known and known[spellID] then return end
+    end
+    MarkItemCraft(spellID, addon.char)
+    if addon.QueueCrafted then
+        addon:QueueCrafted(spellID, recipe.outputQty or 1, recipe.outputItemID)
+    end
+end
+
+-- Saved before the above: a cooldown recorded on a character who isn't
+-- marked as knowing the recipe came from using an item (the profession
+-- scan records only learned recipes)
+local function RepairItemCrafts()
+    -- Marked by mistake (the window-closed craft above): an item craft has
+    -- a cooldown (the Salt Shaker's); without one on anyone, it's a
+    -- normal craft
+    for recipeID in pairs(GoldsmithDB.itemCrafts or {}) do
+        local cooldown = false
+        for _, c in pairs(GoldsmithDB.characters) do
+            if c.cooldowns and c.cooldowns[recipeID] then cooldown = true end
+        end
+        if not cooldown then GoldsmithDB.itemCrafts[recipeID] = nil end
+    end
+    for _, c in pairs(GoldsmithDB.characters) do
+        for recipeID in pairs(c.cooldowns or {}) do
+            if GoldsmithDB.recipes[recipeID] and c.knownRecipes and not c.knownRecipes[recipeID] then
+                MarkItemCraft(recipeID, c)
+            end
+        end
+    end
+end
+
 -- After a craft, the recipe's cooldown has started (or a charge is used)
 local function OnCast(spellID)
+    OnItemCraft(spellID)
     local tracked = addon.char.cooldowns and addon.char.cooldowns[spellID]
     if not tracked and not GoldsmithDB.recipes[spellID] then return end
     C_Timer.After(READ_AFTER_CRAFT, function()
@@ -439,6 +543,7 @@ function addon:InitializeCooldowns()
         elseif event == "PLAYER_ENTERING_WORLD" then
             self:UnregisterEvent("PLAYER_ENTERING_WORLD")
             C_Timer.After(LOGIN_DELAY, function()
+                RepairItemCrafts()
                 PruneOlder()
                 AnnounceReady()
             end)

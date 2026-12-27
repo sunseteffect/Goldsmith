@@ -27,7 +27,11 @@ local UI = addon.UI
 -- it's mailed, so neither queue buys it again.
 
 local QUOTE_LIFE = 60           -- seconds a price is kept before asking again
-local ANSWER_WAIT = 10          -- seconds without an answer before giving up
+local ANSWER_WAIT = 10          -- seconds without an answer to a purchase before giving up
+-- A price comes back within a second; none after this means the request
+-- was dropped, and the button comes back for another click sooner
+local PRICE_WAIT = 4
+local TICK = 0.2                -- how often the button checks whether the AH is busy
 local FRESH = 3                 -- a price older than this is asked again before buying
 local LINES = 12                 -- the whole list for most queues (user, 2026-10-19: see every item)
 local LINE_HEIGHT = 16
@@ -49,7 +53,16 @@ local function Money(copper) return addon:FormatMoney(copper) end
 -- is ignored) or the AH is busy with a search (a price request goes
 -- unanswered). The button waits greyed: after Azeroot, "Buy 1 Mote of
 -- Light" looked ready while the listings were searching (user, 2026-10-30)
+-- Also just after the AH opens: the AH window's own first searches, and
+-- Goldsmith's auto scan if one is coming (Scan.lua). A click then sent a
+-- price request that got no answer, so the first click often did nothing
+-- (user, 2026-12-26: "when i click it i want it to be for sure its
+-- working"). The button waits greyed until all of that is past.
+local OPEN_SETTLE = 1.5         -- seconds after the AH opens
+local openedAt
 local function AHBusy()
+    if openedAt and GetTime() - openedAt < OPEN_SETTLE then return true end
+    if addon.AutoScanComing and addon:AutoScanComing() then return true end
     if addon:PurchaseSettling() then return true end
     local ok, ready = pcall(C_AuctionHouse.IsThrottledMessageSystemReady)
     return ok and ready == false
@@ -888,6 +901,18 @@ local function PlanQueue()
         end
     end
     UseAltStock(plan)
+    -- Neutral AH for materials (Forever): each AH offers only what's
+    -- planned there; the rest is counted for the note (user, 2026-12-27:
+    -- "the buy next item should only appear at the appropriate auction
+    -- house")
+    if addon.isForever and addon:Setting("neutralMaterials") then
+        local here = addon.AtNeutralAH and addon:AtNeutralAH() or false
+        local keep, elsewhere = {}, {}
+        for _, e in ipairs(plan.buyAH) do
+            table.insert((e.neutral or false) == here and keep or elsewhere, e)
+        end
+        plan.buyAH, plan.buyElsewhere = keep, elsewhere
+    end
     local mailed = {}
     for itemID, e in pairs(MailBook()) do
         if e.quantity > 0 then
@@ -1215,8 +1240,10 @@ function addon.UpdateShopSection()
     local mailed = q and q.inMail and #q.inMail > 0 and ("In your mailbox: " .. table.concat(q.inMail, ", ") .. ".")
     if #list == 0 then
         -- "Everything else is here" read as unclear (user, 2026-10-21)
-        note = mailed and ("Nothing left to buy. " .. mailed)
-            or OtherQueueNote() or "The queue has everything it needs."
+        -- The mailbox on a line of its own (user, 2026-12-26)
+        note = mailed and ("Nothing left to buy.\n" .. mailed)
+            or OtherQueueNote() or ((q and #(q.buyElsewhere or {}) > 0) and "Nothing to buy at this AH."
+            or "The queue has everything it needs.")
         local others = OtherQueueNote(true)
         if others then note = note .. " " .. others end
     elseif not nextEntry then
@@ -1255,11 +1282,22 @@ function addon.UpdateShopSection()
     end
     -- Vendor items, so they aren't forgotten on the way out (the vendor
     -- panel, Vendor.lua, buys them). Not under a price warning.
+    -- What's bought at the other AH (Neutral AH for materials)
+    local elsewhere = q and q.buyElsewhere or {}
+    if #elsewhere > 0 and color == "muted" then
+        local names = {}
+        for _, e in ipairs(elsewhere) do table.insert(names, string.format("%dx %s", e.quantity, ItemName(e))) end
+        note = (note and (note .. "\n") or "") .. addon:Colorize(addon:AtNeutralAH() and "At your faction's AH: " or "At the neutral AH: ", "gold")
+            .. addon:Colorize(table.concat(names, ", ") .. ".", "text")
+    end
     local vendorList = q and q.buyVendor or {}
     if #vendorList > 0 and color == "muted" then
         local names = {}
         for _, e in ipairs(vendorList) do table.insert(names, string.format("%dx %s", e.quantity, e.name)) end
-        note = (note and (note .. "\n") or "") .. "From vendor: " .. table.concat(names, ", ") .. "."
+        -- Still to do: a gold label and white items, not lost in the grey
+        -- mailbox list above it (user, 2026-12-26)
+        note = (note and (note .. "\n") or "") .. addon:Colorize("From vendor: ", "gold")
+            .. addon:Colorize(table.concat(names, ", ") .. ".", "text")
     end
     -- The button: ask for a price, confirm it, or why it can't
     local label, enabled = "Buy next", nextEntry ~= nil
@@ -1385,6 +1423,7 @@ events:SetScript("OnEvent", function(_, event, unit, total)
         return
     elseif event == "AUCTION_HOUSE_SHOW" then
         ahOpen = true
+        openedAt = GetTime()
         skipped, listingsError, waitingKey, lossAccepted, useAlt = {}, nil, nil, {}, {}
     elseif event == "AUCTION_HOUSE_CLOSED" then
         ahOpen = false
@@ -1517,7 +1556,7 @@ end)
 -- to a price request or a purchase: give up, so the button never sticks
 -- (core.lua's money check records nothing when nothing was paid)
 local wasBusy
-C_Timer.NewTicker(1, function()
+C_Timer.NewTicker(TICK, function()
     -- The button greys and comes back as the AH gets busy and ready again
     -- (a purchase's gold settling has no event of its own)
     local busy = ahOpen and AHBusy()
@@ -1528,7 +1567,7 @@ C_Timer.NewTicker(1, function()
     if quote and GetTime() - quote.at >= QUOTE_LIFE then
         Cancel()
         Update()
-    elseif asking and GetTime() - asking.sent >= ANSWER_WAIT then
+    elseif asking and GetTime() - asking.sent >= PRICE_WAIT then
         local name = asking.name
         Cancel()
         addon:Notify("info", "The AH didn't send a price for %s. Press Buy next to try again.", name)

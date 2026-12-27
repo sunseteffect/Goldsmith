@@ -34,6 +34,13 @@ local AH_CUT = 0.05
 local PANEL_WIDTH = 280
 local PANEL_LINES = 8
 local LINE_HEIGHT = 16
+-- Where to go first (QueueStops), under the list: each stop on a line,
+-- then the vendor and where, then one item per line (user, 2026-12-27:
+-- one line per stop was cut off and unreadable)
+local STOP_LINES = 16
+local STOP_ITEMS = 4 -- items listed per stop; the rest as "and N more"
+local STOP_INDENT = 10
+local SetUseItem -- the use-item button (below), called from the panel above it
 local DEFAULT_BATCH = 500
 
 local function Queue(charKey, create)
@@ -560,6 +567,7 @@ local function Merge(map, entry)
               qualityTier = entry.qualityTier, tierCount = entry.tierCount }
         map[entry.itemID] = m
     end
+    m.neutral = m.neutral or entry.neutral
     m.quantity = m.quantity + entry.quantity
     m.cost = m.cost + (entry.cost or 0)
     m.live = m.live or entry.live
@@ -993,6 +1001,83 @@ function addon:QueueFromBank(q)
     return list
 end
 
+-- Where to go before crafting (user, 2026-12-27: "make sure the user knows
+-- they have to visit the bank or vendor"): the bank, vendors, the AH (and
+-- the neutral AH), the mailbox. Each: { kind, label, items, vendor }, items
+-- as { itemID, name, quantity }.
+function addon:QueueStops(q)
+    local stops = {}
+    if not q then return stops end
+    local bank = addon:QueueFromBank(q)
+    if #bank > 0 then table.insert(stops, { kind = "bank", label = "Take from the bank", items = bank }) end
+    -- Vendors: by the vendor you'd buy from (learned as you visit them)
+    local byVendor, order, unknown = {}, {}, {}
+    for _, e in ipairs(q.buyVendor or {}) do
+        local v = addon.VendorFor and addon:VendorFor(e.itemID)
+        if v then
+            if not byVendor[v] then byVendor[v] = {} table.insert(order, v) end
+            table.insert(byVendor[v], e)
+        else
+            table.insert(unknown, e)
+        end
+    end
+    for _, v in ipairs(order) do
+        table.insert(stops, { kind = "vendor", label = "Buy from a vendor", items = byVendor[v], vendor = v })
+    end
+    if #unknown > 0 then table.insert(stops, { kind = "vendor", label = "Buy from a vendor", items = unknown }) end
+    local own, neutral = {}, {}
+    for _, e in ipairs(q.buyAH or {}) do table.insert(e.neutral and neutral or own, e) end
+    if #own > 0 then table.insert(stops, { kind = "ah", label = "Buy on the AH", items = own }) end
+    if #neutral > 0 then table.insert(stops, { kind = "neutral", label = "Buy at the neutral AH", items = neutral }) end
+    -- Mail waiting for you that the queue uses
+    local mail = {}
+    for itemID, used in pairs(q.pool or {}) do
+        local n = used > 0 and addon.InMailCount and addon:InMailCount(itemID) or 0
+        if n > 0 then
+            table.insert(mail, { itemID = itemID, quantity = math.min(n, math.ceil(used - 0.0001)),
+                name = C_Item.GetItemNameByID(itemID) or ("item " .. itemID) })
+        end
+    end
+    if #mail > 0 then
+        table.sort(mail, function(a, b) return a.name < b.name end)
+        table.insert(stops, { kind = "mail", label = "Take from the mailbox", items = mail })
+    end
+    return stops
+end
+
+-- The map pin on the next vendor the queue needs (Directions on). The
+-- game holds one pin, so it's the first; opening that vendor takes it off
+-- and closing it moves it to the next one still needed (Vendor.lua).
+-- skipNpcID: the vendor just visited.
+function addon:PinNextVendor(skipNpcID)
+    if GoldsmithDB.ui2.stopDirections == false then return false end
+    local q = addon:BuildQueue(addon.charKey)
+    for _, stop in ipairs(addon:QueueStops(q)) do
+        local v = stop.vendor
+        if v and v.npcID ~= skipNpcID and addon:SetVendorWaypoint(v) then
+            addon.pinnedVendor = v.npcID
+            return true
+        end
+    end
+    return false
+end
+function addon:ClearVendorPin()
+    if not addon.pinnedVendor then return end
+    addon.pinnedVendor = nil
+    if C_Map and C_Map.ClearUserWaypoint then pcall(C_Map.ClearUserWaypoint) end
+end
+
+-- "4 Heavy Silken Thread", "20 Leaded Vial, 4 Fine Thread" for two (no
+-- hover needed; user, 2026-12-27), "5 items" for more
+function addon:StopItemsText(items)
+    if #items <= 2 then
+        local parts = {}
+        for _, e in ipairs(items) do table.insert(parts, string.format("%d %s", e.quantity or 0, e.name or "?")) end
+        return table.concat(parts, ", ")
+    end
+    return string.format("%d items", #items)
+end
+
 -- Materials across the queue with a missing or old AH price
 function addon:QueueStalePrices(q)
     local seen, stale = {}, {}
@@ -1122,6 +1207,15 @@ function addon:BlockedLabel(s)
         return "In the mailbox", "warning"
     elseif blocker:find("bank") then
         return "In the bank", "warning"
+    elseif blocker:find("^Right%-click your") then
+        -- Made by using an item (Salt Shaker): not blocked, just not a
+        -- button Goldsmith can press (user, 2026-12-27)
+        return s.label or "Use the item", "muted"
+    elseif blocker:find("^On cooldown") then
+        -- When it's back, not "Can't craft yet" (user, 2026-12-27:
+        -- Refined Deeprock Salt)
+        local wait = blocker:match("ready in (.-)%.")
+        return wait and ("Ready in " .. wait) or "On cooldown", "muted"
     end
     return "Can't craft yet", "warning"
 end
@@ -1352,6 +1446,18 @@ local function PanelLine(i)
     line.text = UI.Text(line, "small", "text")
     line.text:SetPoint("LEFT")
     line.text:SetPoint("RIGHT", line.status, "LEFT", -6, 0)
+    -- Why it can't be crafted yet, in full (user, 2026-12-27: "highlight
+    -- over refined deeprock salt to see why i can't craft yet")
+    line:EnableMouse(true)
+    UI.SetTooltip(line, function(tooltip)
+        local r = line.row
+        if not (r and r.recipe) then return end
+        tooltip:AddLine(addon:QueueRowName(r), 1, 1, 1)
+        local s = r.state
+        for _, text in ipairs(s and s.blockers or {}) do addon:AddShoppingBlocker(tooltip, text, r.plan) end
+        for _, text in ipairs(s and s.notes or {}) do tooltip:AddLine(text, 0.8, 0.8, 0.8, true) end
+        if tooltip:NumLines() <= 1 then tooltip:Hide() end
+    end, "ANCHOR_RIGHT")
     return line
 end
 
@@ -1374,7 +1480,29 @@ local function LayoutPanel(buffHeight, prep)
         line:SetPoint("TOPLEFT", 10, -(y + (i - 1) * LINE_HEIGHT))
         line:SetPoint("RIGHT", panel, "RIGHT", -10, 0)
     end
-    panel:SetHeight(y + (panel.shownLines or 0) * LINE_HEIGHT + 8)
+    y = y + (panel.shownLines or 0) * LINE_HEIGHT
+    -- Where to go first, when anywhere
+    local stops = panel.shownStops or 0
+    panel.stopsTitle:SetShown(stops > 0)
+    panel.stopsHover:SetShown(stops > 0)
+    -- Only once a vendor line has a vendor to point to
+    panel.directions:SetShown(stops > 0 and panel.knownVendor == true)
+    if stops > 0 then
+        y = y + 8
+        panel.stopsTitle:ClearAllPoints()
+        panel.stopsTitle:SetPoint("TOPLEFT", 10, -y)
+        panel.directions:ClearAllPoints()
+        panel.directions:SetPoint("RIGHT", panel, "TOPRIGHT", -10, -(y + 6))
+        y = y + 18
+    end
+    for i, line in ipairs(panel.stopLines) do
+        line:ClearAllPoints()
+        line:SetPoint("TOPLEFT", 10, -(y + (i - 1) * LINE_HEIGHT))
+        line:SetPoint("RIGHT", panel, "RIGHT", -10, 0)
+        line:SetShown(i <= stops)
+    end
+    y = y + stops * LINE_HEIGHT
+    panel:SetHeight(y + 8)
 end
 
 -- The buff line, or in its place a button for what to do first
@@ -1409,8 +1537,26 @@ end
 
 -- Saved spot (dragged there), or under the profession window with the
 -- right edges lined up
+-- Kept on screen away from the profession window (right-click; user,
+-- 2026-12-27: "let the queue widget detach from the profession window").
+-- Off unless you turn it on.
+local function Pinned() return GoldsmithDB and GoldsmithDB.ui2 and GoldsmithDB.ui2.queuePinned ~= nil end
 local function PlacePanel()
     panel:ClearAllPoints()
+    if Pinned() then
+        local pin = GoldsmithDB.ui2.queuePinned
+        panel:SetParent(UIParent)
+        panel:SetFrameStrata("MEDIUM")
+        if pin.x then
+            panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pin.x, pin.y)
+        else
+            panel:SetPoint("TOPRIGHT", UIParent, "RIGHT", -40, 200)
+        end
+        return
+    end
+    if not ProfessionsFrame then return end
+    panel:SetParent(ProfessionsFrame)
+    UI.RaiseAbove(panel, ProfessionsFrame)
     local pos = GoldsmithDB.ui2.queuePanel
     if pos then
         panel:SetPoint("TOPLEFT", ProfessionsFrame, "TOPLEFT", pos.x, pos.y)
@@ -1419,23 +1565,40 @@ local function PlacePanel()
     end
 end
 
+-- Keep it on screen, or back under the profession window (the pin icon
+-- and the right-click menu)
+local function TogglePinned()
+    if Pinned() then
+        GoldsmithDB.ui2.queuePinned = nil
+        PlacePanel()
+        if not (ProfessionsFrame and ProfessionsFrame:IsShown()) then panel:Hide() end
+    else
+        GoldsmithDB.ui2.queuePinned = { x = panel:GetLeft(), y = panel:GetTop() }
+        PlacePanel()
+    end
+    if panel.pin then panel.pin:Update() end
+end
+
 local function PanelMenu()
     if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
     MenuUtil.CreateContextMenu(panel, function(_, root)
         root:CreateTitle("Goldsmith queue")
         root:CreateButton("Open the Queue tab", function() addon:ShowTab("queue") end)
-        root:CreateButton("Put it back under the profession window", function()
-            GoldsmithDB.ui2.queuePanel = nil
-            PlacePanel()
-        end)
+        root:CreateCheckbox("Keep it on screen", Pinned, TogglePinned)
+        if not Pinned() then
+            root:CreateButton("Put it back under the profession window", function()
+                GoldsmithDB.ui2.queuePanel = nil
+                PlacePanel()
+            end)
+        end
     end)
 end
 
 local function CreatePanel()
-    if panel or not ProfessionsFrame then return end
-    panel = CreateFrame("Frame", nil, ProfessionsFrame, "BackdropTemplate")
+    if panel or not (ProfessionsFrame or Pinned()) then return end
+    panel = CreateFrame("Frame", nil, ProfessionsFrame or UIParent, "BackdropTemplate")
     -- Above the whole profession window when dragged over it
-    UI.RaiseAbove(panel, ProfessionsFrame)
+    if ProfessionsFrame then UI.RaiseAbove(panel, ProfessionsFrame) end
     panel:SetWidth(PANEL_WIDTH)
     UI.Style(panel, "floating", "borderGold")
     UI.GameFrame(panel)
@@ -1445,15 +1608,31 @@ local function CreatePanel()
     panel:SetMovable(true)
     panel:SetClampedToScreen(true)
     panel:RegisterForDrag("LeftButton")
-    panel:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    panel:SetScript("OnDragStart", function(self)
+        SetUseItem(nil)
+        self:StartMoving()
+    end)
     panel:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
-        GoldsmithDB.ui2.queuePanel = { x = self:GetLeft() - ProfessionsFrame:GetLeft(),
-                                       y = self:GetTop() - ProfessionsFrame:GetTop() }
+        if Pinned() then
+            GoldsmithDB.ui2.queuePinned = { x = self:GetLeft(), y = self:GetTop() }
+        elseif ProfessionsFrame then
+            GoldsmithDB.ui2.queuePanel = { x = self:GetLeft() - ProfessionsFrame:GetLeft(),
+                                           y = self:GetTop() - ProfessionsFrame:GetTop() }
+        end
         PlacePanel()
     end)
     panel:SetScript("OnMouseUp", function(_, button)
         if button == "RightButton" then PanelMenu() end
+    end)
+    -- The use-item button goes with it (out of combat; it's hidden as
+    -- combat starts anyway)
+    panel:HookScript("OnHide", function() SetUseItem(nil) end)
+    -- The profession window dragged with the use button up: it follows
+    panel:HookScript("OnUpdate", function()
+        if not (useButton and useButton:IsShown()) or (InCombatLockdown and InCombatLockdown()) then return end
+        local left, top = panel.button:GetLeft(), panel.button:GetTop()
+        if left ~= useButton.left or top ~= useButton.top then SetUseItem(useButton:GetAttribute("item")) end
     end)
     PlacePanel()
 
@@ -1465,18 +1644,107 @@ local function CreatePanel()
     panel.open:SetPoint("TOPRIGHT", -6, -(UI.TitleIconY(panel, 18) or 6))
     -- Left of the > button, which has the corner
     panel.move = UI.MoveIcon(panel, 28, not panel.gameFrame and 7 or nil)
+    -- Keep it on screen, left of the move icon (user, 2026-12-27): bright
+    -- when kept, dim when not
+    panel.pin = CreateFrame("Button", nil, panel)
+    panel.pin:SetSize(16, 16)
+    panel.pin:SetPoint("RIGHT", panel.move, "LEFT", -4, 0)
+    panel.pin.icon = panel.pin:CreateTexture(nil, "OVERLAY")
+    panel.pin.icon:SetAllPoints()
+    -- A push pin (Media/Pin.tga, drawn for this; not the map pin)
+    panel.pin.icon:SetTexture("Interface\\AddOns\\Goldsmith\\Media\\Pin")
+    function panel.pin:Update()
+        local on = Pinned()
+        self.icon:SetDesaturated(not on)
+        self.icon:SetAlpha(on and 1 or 0.55)
+    end
+    panel.pin:SetScript("OnClick", TogglePinned)
+    UI.SetTooltip(panel.pin, function(tooltip)
+        tooltip:AddLine(Pinned() and "Kept on screen" or "Keep it on screen", 1, 1, 1)
+        tooltip:AddLine(Pinned() and "Click to put it back under the profession window."
+            or "Stays up with the profession window closed, so you can see what to get on the way.", 0.6, 0.6, 0.6, true)
+    end)
+    panel.pin:Update()
 
     UI.SetTooltip(panel, function(tooltip)
         tooltip:AddLine("Goldsmith queue", 1, 1, 1)
 
-        tooltip:AddLine("Drag to move it. Right-click to put it back or open the Queue tab.", 0.6, 0.6, 0.6, true)
+        tooltip:AddLine("Drag to move it. Right-click to keep it on screen, put it back or open the Queue tab.", 0.6, 0.6, 0.6, true)
     end)
+
+    -- Where to go first (QueueStops)
+    panel.stopsTitle = UI.Text(panel, "label", "gold")
+    panel.stopsTitle:SetText("Do first")
+    -- What it is (user, 2026-12-27)
+    panel.stopsHover = CreateFrame("Frame", nil, panel)
+    panel.stopsHover:SetAllPoints(panel.stopsTitle)
+    panel.stopsHover:EnableMouse(true)
+    UI.SetTooltip(panel.stopsHover, function(tooltip)
+        tooltip:AddLine("Do first", 1, 1, 1)
+        tooltip:AddLine("What to buy or pick up before you can craft the whole queue, and where.", 0.8, 0.8, 0.8, true)
+    end)
+    -- Vendor directions on or off, in one click (user, 2026-12-27: "some
+    -- way to quickly toggle off/on the direction help")
+    panel.directions = UI.Checkbox(panel, "Directions", function(checked)
+        -- Off is saved as false; on as nothing (the default)
+        if checked then GoldsmithDB.ui2.stopDirections = nil else GoldsmithDB.ui2.stopDirections = false end
+        panel.directions:SetChecked(checked)
+        -- Ticked: pinned at once, no second click (user, 2026-12-27)
+        if checked then addon:PinNextVendor() else addon:ClearVendorPin() end
+        UpdateSoon()
+    end)
+    UI.SetTooltip(panel.directions, function(tooltip)
+        tooltip:AddLine("Directions", 1, 1, 1)
+        tooltip:AddLine("Vendor lines say which vendor sells it and where; click one for a map waypoint. Vendors are learned as you visit them.", 0.6, 0.6, 0.6, true)
+    end)
+    panel.stopLines = {}
+    for i = 1, STOP_LINES do
+        local line = CreateFrame("Button", nil, panel)
+        line:SetHeight(LINE_HEIGHT)
+        line.status = UI.Text(line, "small", "muted", "RIGHT")
+        line.status:SetPoint("RIGHT")
+        line.text = UI.Text(line, "small", "text")
+        line.text:SetPoint("LEFT")
+        line.text:SetPoint("RIGHT", line.status, "LEFT", -6, 0)
+        line:SetScript("OnClick", function(self)
+            local stop = self.stop
+            if self.place and stop and stop.vendor and GoldsmithDB.ui2.stopDirections ~= false and addon:SetVendorWaypoint(stop.vendor) then
+                addon.pinnedVendor = stop.vendor.npcID
+            end
+        end)
+        UI.SetTooltip(line, function(tooltip)
+            local stop = line.stop
+            if not stop then return end
+            tooltip:AddLine(stop.label, 1, 1, 1)
+            for _, e in ipairs(stop.items) do
+                tooltip:AddDoubleLine(e.name or "?", tostring(e.quantity or 0), 0.8, 0.8, 0.8, 1, 1, 1)
+            end
+            local directions = GoldsmithDB.ui2.stopDirections ~= false
+            if stop.kind == "vendor" and directions then
+                if stop.vendor then
+                    tooltip:AddLine(addon:VendorPlace(stop.vendor), 0.6, 0.6, 0.6)
+                    if line.place then addon:ClickHint(tooltip, "Click for a map waypoint") end
+                else
+                    tooltip:AddLine("Open a vendor that sells it once and Goldsmith remembers where.", 0.6, 0.6, 0.6, true)
+                end
+            end
+        end, "ANCHOR_RIGHT")
+        panel.stopLines[i] = line
+    end
 
     panel.lines = {}
     for i = 1, PANEL_LINES do panel.lines[i] = PanelLine(i) end
 
     panel.button = UI.Button(panel, "Craft next", PANEL_WIDTH - 20, 28, function(_, mouseButton)
-        if mouseButton == "RightButton" then addon:ShowTab("queue") else addon:CraftNext() end
+        if mouseButton == "RightButton" then addon:ShowTab("queue") return end
+        -- Kept on screen with the profession closed: opens it at the next
+        -- recipe (user, 2026-12-27: "lets just have that button open the prof")
+        local recipe = panel.openRecipe
+        if recipe and not (ProfessionsFrame and ProfessionsFrame:IsShown()) then
+            if C_TradeSkillUI.OpenRecipe then pcall(C_TradeSkillUI.OpenRecipe, recipe.recipeID) end
+            return
+        end
+        addon:CraftNext()
     end)
     panel.button:SetPoint("TOPLEFT", 10, -BUTTON_TOP)
     UI.Style(panel.button, "highlight", "borderGold")
@@ -1526,12 +1794,62 @@ local function CreatePanel()
     end, "ANCHOR_BOTTOM")
 end
 
+-- Using an item to craft (the Salt Shaker): the game lets an addon use an
+-- item only from a protected button, which can't be shown, hidden or
+-- moved in combat. So it sits on UIParent over the queue button, set up
+-- out of combat only, and hidden as combat starts (user, 2026-12-27: make
+-- "Use Salt Shaker" use it).
+local useButton
+SetUseItem = function(itemName)
+    if InCombatLockdown and InCombatLockdown() then return false end
+    if not itemName or not (panel and panel:IsShown() and panel.button:IsShown()) then
+        if useButton then useButton:Hide() end
+        return false
+    end
+    if not useButton then
+        useButton = CreateFrame("Button", "GoldsmithQueueUseItem", UIParent, "SecureActionButtonTemplate")
+        useButton:RegisterForClicks("AnyUp", "AnyDown")
+        useButton:SetAttribute("type", "item")
+        useButton:SetScript("OnEnter", function()
+            local onEnter = panel and panel.button:GetScript("OnEnter")
+            if onEnter then onEnter(panel.button) end
+        end)
+        useButton:SetScript("OnLeave", function()
+            local onLeave = panel and panel.button:GetScript("OnLeave")
+            if onLeave then onLeave(panel.button) end
+        end)
+    end
+    local b = panel.button
+    local scale = b:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    local left, top = b:GetLeft(), b:GetTop()
+    if not (left and top) then useButton:Hide() return false end
+    useButton:ClearAllPoints()
+    useButton:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left * scale, top * scale)
+    useButton:SetSize(b:GetWidth() * scale, b:GetHeight() * scale)
+    useButton:SetFrameStrata(panel:GetFrameStrata())
+    useButton:SetFrameLevel(b:GetFrameLevel() + 5)
+    useButton:SetAttribute("item", itemName)
+    useButton.left, useButton.top = left, top
+    useButton:Show()
+    return true
+end
+
 local syncedKey
 
 local function UpdatePanel()
-    if not (ProfessionsFrame and ProfessionsFrame:IsShown()) then return end
+    local open = ProfessionsFrame and ProfessionsFrame:IsShown()
+    if not open and not Pinned() then return end
+    -- Kept on screen: out of the way in combat
+    if not open and InCombatLockdown and InCombatLockdown() then
+        if panel then panel:Hide() end
+        return
+    end
     CreatePanel()
     if not panel then return end
+    -- Moved to or from the screen (Keep it on screen); not every update,
+    -- which would undo a drag
+    local parent = Pinned() and UIParent or ProfessionsFrame
+    if panel:GetParent() ~= parent then PlacePanel() end
     -- Stock-ups are shopping, done at the AH: a queue of only those has
     -- nothing to craft, so no panel (user, 2026-10-23)
     local crafting = 0
@@ -1558,6 +1876,7 @@ local function UpdatePanel()
                 end
             end
             panel.shownLines = 1
+            panel.shownStops = 0
             panel.buff:SetText("")
             panel.prep:Hide()
             panel.prepAction = nil
@@ -1595,6 +1914,7 @@ local function UpdatePanel()
     local shown = math.min(#rows, PANEL_LINES)
     for i, line in ipairs(panel.lines) do
         local r = rows[i]
+        line.row = r
         if r and i <= shown then
             line.text:SetText(string.format("%dx %s", r.remaining, addon:QueueRowName(r)))
             line.text:SetTextColor(addon:Color(r == row and "gold" or "text"))
@@ -1610,9 +1930,45 @@ local function UpdatePanel()
     end
     if #rows > PANEL_LINES then
         local last = panel.lines[PANEL_LINES]
+        last.row = nil
         last.text:SetText(string.format("and %d more", #rows - PANEL_LINES + 1))
         last.text:SetTextColor(addon:Color("muted"))
         last.status:SetText("")
+    end
+    -- Where to go first
+    local stops = addon:QueueStops(q)
+    local directions = GoldsmithDB.ui2.stopDirections ~= false
+    panel.directions:SetChecked(directions)
+    panel.knownVendor = false
+    local rows = {}
+    for _, stop in ipairs(stops) do
+        if stop.vendor then panel.knownVendor = true end
+        local cost = 0
+        for _, e in ipairs(stop.items) do cost = cost + (e.cost or 0) end
+        table.insert(rows, { stop = stop, text = stop.label, color = "gold", status = cost > 0 and addon:FormatMoney(cost) or "" })
+        if stop.kind == "vendor" and directions and stop.vendor then
+            table.insert(rows, { stop = stop, text = addon:VendorPlace(stop.vendor), color = "hint", indent = STOP_INDENT, place = true })
+        end
+        for n, e in ipairs(stop.items) do
+            if n > STOP_ITEMS then
+                table.insert(rows, { stop = stop, text = string.format("and %d more", #stop.items - STOP_ITEMS), color = "muted", indent = STOP_INDENT })
+                break
+            end
+            table.insert(rows, { stop = stop, text = string.format("%d %s", e.quantity or 0, e.name or "?"), color = "text", indent = STOP_INDENT })
+        end
+    end
+    panel.shownStops = math.min(#rows, STOP_LINES)
+    for i, line in ipairs(panel.stopLines) do
+        local r = rows[i]
+        line.stop, line.place = r and r.stop, r and r.place
+        if r then
+            line.text:ClearAllPoints()
+            line.text:SetPoint("LEFT", r.indent or 0, 0)
+            line.text:SetPoint("RIGHT", line.status, "LEFT", -6, 0)
+            line.text:SetText(r.text)
+            line.text:SetTextColor(addon:Color(r.color))
+            line.status:SetText(r.status or "")
+        end
     end
     -- Room for the buff line when it shows; kept for the aura watch below
     panel.shownLines = shown
@@ -1623,6 +1979,34 @@ local function UpdatePanel()
     local state = row and row.state
     local enabled = not busy and state ~= nil and state.enabled == true
     panel.button:SetLabel(addon:QueueButtonLabel(row, q))
+    -- Kept on screen with the profession window closed: the button opens
+    -- the next craft's profession (not an item use like the Salt Shaker)
+    panel.openRecipe = nil
+    if not open then
+        local recipe = row and row.recipe
+        if recipe and recipe.profession and not (addon.IsItemCraft and addon:IsItemCraft(recipe.recipeID))
+            and q.mine and not (state and state.madeBy) then
+            panel.openRecipe = recipe
+            enabled = not busy
+            panel.button:SetLabel("Open " .. recipe.profession)
+        else
+            enabled = false
+            -- Used from an item: no window needed, the label stays
+            -- ("Use Salt Shaker"; the use button below makes it)
+            if not (recipe and addon.IsItemCraft and addon:IsItemCraft(recipe.recipeID)) then
+                panel.button:SetLabel("Open your profession to craft")
+            end
+        end
+    end
+    -- The next craft is an item to use, and it's in your bags: the
+    -- protected button over this one uses it
+    local useItem
+    if row and row.recipe and q.mine and not busy and addon.IsItemCraft and addon:IsItemCraft(row.recipe.recipeID)
+        and state and state.label and state.label:find("^Use ") and row.recipe.name then
+        local ok, bags = pcall(C_Item.GetItemCount, row.recipe.name, false)
+        if ok and (bags or 0) > 0 then useItem = row.recipe.name end
+    end
+    if SetUseItem(useItem) then enabled = true end
     panel.button:SetEnabled(enabled)
     panel.button:SetAlpha(enabled and 1 or 0.5)
     panel.hint:SetText(state and state.enabled and addon:QueueAsksLoss(row)
@@ -1634,7 +2018,7 @@ local function UpdatePanel()
 
     -- Show the next craft in the profession window, once per change (never
     -- mid-craft)
-    if not busy and state and state.enabled and state.reagents and not state.open then
+    if open and not busy and state and state.enabled and state.reagents and not state.open then
         local recipeID = state.recipeID or row.recipe.recipeID
         local parts = { recipeID, tostring(state.concentrate), state.crafts or 0 }
         for _, e in ipairs(state.reagents) do table.insert(parts, e.reagent.itemID .. "x" .. e.quantity) end
@@ -1662,15 +2046,48 @@ UpdateSoon = function()
 end
 
 local events = CreateFrame("Frame")
-for _, event in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "BAG_UPDATE_DELAYED", "CURRENCY_DISPLAY_UPDATE" }) do
+for _, event in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "BAG_UPDATE_DELAYED", "CURRENCY_DISPLAY_UPDATE",
+                         "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "MAIL_INBOX_UPDATE" }) do
     events:RegisterEvent(event)
+end
+-- Bought on the AH: it's in the mail, so Do first says take it from the
+-- mailbox, not buy it (user, 2026-12-27). No bag change says so; Buy next
+-- writes its mail book on this event (Shop.lua), so a moment later.
+for _, event in ipairs({ "COMMODITY_PURCHASE_SUCCEEDED", "AUCTION_HOUSE_PURCHASE_COMPLETED" }) do
+    pcall(events.RegisterEvent, events, event)
 end
 for _, event in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_INTERRUPTED" }) do
     events:RegisterUnitEvent(event, "player")
 end
 events:SetScript("OnEvent", function(_, event)
-    if event == "TRADE_SKILL_CLOSE" then syncedKey = nil end
+    -- First: Busy() reads when the last cast was, wherever you are
     if event:find("^UNIT_SPELLCAST") then lastCast = GetTime() end
+    if event == "TRADE_SKILL_CLOSE" then
+        syncedKey = nil
+        -- Kept on screen: it stays (with Craft next waiting)
+        if Pinned() then C_Timer.After(0.1, UpdateSoon) end
+    end
+    -- Login: once your bags and prices are in
+    if event == "PLAYER_ENTERING_WORLD" then
+        if Pinned() then C_Timer.After(5, UpdateSoon) end
+        return
+    end
+    if event == "COMMODITY_PURCHASE_SUCCEEDED" or event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
+        if not (panel and panel:IsShown()) then return end
+        C_Timer.After(0.5, function()
+            addon:DataChanged()
+            UpdateSoon()
+        end)
+        return
+    end
+    if event == "PLAYER_REGEN_DISABLED" then
+        -- Still allowed as combat starts; not after
+        if useButton then useButton:Hide() end
+        if panel and Pinned() and not (ProfessionsFrame and ProfessionsFrame:IsShown()) then panel:Hide() end
+        return
+    end
+    -- Away from the profession window, only when kept on screen
+    if not (ProfessionsFrame and ProfessionsFrame:IsShown()) and not Pinned() then return end
     -- A cast starting only greys the button: nothing it plans has changed
     -- yet, and rebuilding the queue on every start and stop of a batch was
     -- twice the work (code review, 2026-10-14). The stop rebuilds it.

@@ -861,6 +861,9 @@ local function BuildMinLine(forever)
     if forever then DEFAULTS.minLine, DEFAULTS.flipMin = 0.005, 50 end
     -- Forever only, so retail's count of settings leaves it out
     if forever then DEFAULTS.tradeRep = true end
+    -- The neutral AH's prices in plans: off unless you want the trip
+    -- (user, 2026-12-27: "some people wouldn't want to hassle with that")
+    if forever then DEFAULTS.neutralMaterials = false end
     CHOICES.minLine = {}
     for _, value in ipairs(forever and { 0, 0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 5, 10 } or { 0, 5, 10, 25, 50, 100 }) do
         table.insert(CHOICES.minLine, { value = value,
@@ -1017,6 +1020,12 @@ local HELP = {
         "An item must make at least this much each to show in Buy to vendor. Stacks count each item, not the stack.",
         "Any profit lists everything under vendor price.",
     },
+    neutralMaterials = {
+        "Neutral AH for materials",
+        "On: plans buy a material at the neutral AH (Booty Bay) when it's cheaper there, from your scan there in the last 2 hours. Its row says Neutral AH, and Buy next offers it only at that AH. Right-click a row to buy at your own AH instead.",
+        "A character parked at the neutral AH can buy for your crafters: Buy next for every character's queue, then mail it.",
+        "Off: only your faction's AH.",
+    },
     buyOver = {
         "Buy without asking",
         "How much more than the plan Buy next pays without a second click. Up to 2% more: buys when the extra is under 2% of the item's cost or under 2% of the queue's profit.",
@@ -1126,6 +1135,7 @@ if addon.isForever then
     for _, page in ipairs(PAGES) do
         if page.key == "prices" then table.insert(page.rows, "flipMin") end
         if page.key == "display" then table.insert(page.rows, "tradeRep") end
+        if page.key == "buying" then table.insert(page.rows, 2, "neutralMaterials") end
     end
 end
 local PAGE_BY_KEY, PAGE_OF_ROW = {}, {}
@@ -1545,6 +1555,12 @@ function addon:CreateSettingsPanel(parent)
 
     rows.flipMin = ChoiceRow(content, panel, "flipMin", "Buy to vendor minimum", "What an item must make each to show in Buy to vendor.")
     rows.buyFor = ChoiceRow(content, panel, "buyFor", "Buy next for", "Whose queues Buy next shops for at the AH.")
+    rows.neutralMaterials = ToggleRow(content, panel, "neutralMaterials", "Neutral AH for materials",
+        "Plans buy at the neutral AH when it's cheaper there.",
+        function()
+            if addon.DataChanged then addon:DataChanged() end
+            if addon.RefreshWindow then addon.RefreshWindow() end
+        end)
     rows.buyOver = ChoiceRow(content, panel, "buyOver", "Buy without asking", "How much over the plan Buy next pays without a second click.")
     -- This character's, not saved with the rest (no default)
     local who = UnitName and UnitName("player") or "this character"
@@ -2031,7 +2047,7 @@ local HELP_SECTIONS = {
     { "In the game's windows",
       "Under the reagents in a profession window, Goldsmith shows what your materials cost and the profit, the same as on Crafts; hover it for the breakdown. On a crafting order, only the materials you supply count, with the commission and rewards (a payout bag at what's usually inside). Above Goldsmith's Craft button, a note reminds you when a crafting buff such as Everburning Ignition or Shattered Essence is off, and a button offers to swap in the profession tool that suits the craft best." },
     { "Hovers and clicks",
-      "Click ? at the top right, then any part of the window, to see what it's for. Hovers show the numbers. Hold Ctrl over one to see what each number means, how it's worked out and what clicking does; let go and they're gone. The line along the bottom of the window says what clicking, right-clicking and shift-clicking do on the screen you're on. A gold Filtered button by Settings means something is hiding part of the list: click it to see everything." },
+      "Click ? at the top right, then any part of the window, to see what it's for. Hovers show the numbers. Hold Ctrl over one to see what each number means, how it's worked out and what clicking does; let go and they're gone. The line along the bottom of the window says what clicking, right-clicking and shift-clicking do on the screen you're on. A gold Filtered button means something is hiding part of the list: click it to see everything." },
     { "When a suggestion isn't for you",
       "The x on a Do this next card, or right-clicking a to-do on Characters, hides a suggestion for a day; it comes back after that if it's still a good bet, and the \"hidden\" button brings it back sooner. To hide something for good, right-click it on Crafts and pick Ignore; to undo that, turn it off in Settings > Ignored crafts, or tick Show ignored in the Crafts Show menu and right-click it. Deleted something in History by mistake? It stays greyed in the list until you leave History: click it to undo. Too many small suggestions? Settings > Worth a to-do at sets the least gold a batch must make. Holding something you use yourself, like potions? Right-click it on the Items tab's Held board and pick Keeping these: it's left out of what you hold for sale; undo in Settings > Kept for yourself." },
     { "Item tooltips",

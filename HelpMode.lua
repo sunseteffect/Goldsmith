@@ -245,7 +245,7 @@ TAB_PARTS.items = function(list)
     local boards = view.boards or {}
     if Shown(boards[1]) then
         Add(list, "Leaderboards",
-            "Most profit, best margin, fastest sellers, and what you hold: what sells above break-even now goes first. Click an item for its page. Right-click a held item you keep for yourself to leave it out.",
+            "Most profit, losing money, what you hold (what sells above break-even now goes first), and items you opened lately. Click an item for its page. Right-click a held item you keep for yourself to leave it out.",
             boards[1], boards[#boards])
     else
         Add(list, "Items", "Click an item for its page.", view.list)

@@ -2338,7 +2338,7 @@ BuildSalesByItem = function(prof, since)
         local item = items[e.item]
         if not item then
             item = { name = e.item, profession = e.profession, units = 0, sales = 0, cost = 0, costedSales = 0,
-                deposits = 0, salesCount = 0 }
+                deposits = 0, salesCount = 0, paidCost = 0, paidSales = 0, paidCount = 0 }
             items[e.item] = item
         end
         return item
@@ -2363,6 +2363,14 @@ BuildSalesByItem = function(prof, since)
                     item.cost = item.cost + cost
                     item.costedSales = item.costedSales + e.totalCopper
                 end
+                -- Sales that cost something, for ROI: a looted one costs
+                -- nothing, so mixed in it made ROI huge (Light Feather
+                -- 25,922%: 13 sold, nearly all looted; user, 2026-12-27)
+                if cost and cost > 0 then
+                    item.paidCost = item.paidCost + cost
+                    item.paidSales = item.paidSales + e.totalCopper
+                    item.paidCount = item.paidCount + 1
+                end
             elseif e.kind == "DEPOSIT" then
                 local item = Item(e)
                 item.deposits = item.deposits + e.totalCopper
@@ -2371,13 +2379,17 @@ BuildSalesByItem = function(prof, since)
     end
     for _, item in pairs(items) do
         item.profit = item.costedSales - item.cost - item.deposits
-        item.roi = item.cost > 0 and (item.profit / item.cost * 100) or nil
+        -- ROI on the sales that cost you something, with their share of
+        -- the deposits
+        local paidDeposits = item.sales > 0 and item.deposits * item.paidSales / item.sales or 0
+        item.roi = item.paidCost > 0 and ((item.paidSales - item.paidCost - paidDeposits) / item.paidCost * 100) or nil
     end
     return items
 end
 
--- The Items tab's landing page: four leaderboards for a profession and
--- date range key. Returns { profit, roi, fastest, held, days }; each list
+-- The Items tab's landing page and Stats > Records: leaderboards for a
+-- profession and date range key. Returns { profit, losing, roi, fastest,
+-- held, days }; each list
 -- holds up to BOARD_SIZE { name, itemID (may be nil), value, ... }.
 -- Kept until data changes; callers mustn't change it.
 local boardsCache = addon:NewCache()
@@ -2400,7 +2412,8 @@ ItemBoards = function(prof, rangeKey)
     local list = {}
     for _, item in pairs(sold) do
         item.itemID = byName[item.name] and byName[item.name][#byName[item.name]]
-        if item.salesCount > 0 and Shown(item.itemID, item.name) then table.insert(list, item) end
+        -- Not entries saved with no name (three, 2026-11-27 to 12-02)
+        if item.salesCount > 0 and item.name ~= "" and Shown(item.itemID, item.name) then table.insert(list, item) end
     end
     -- Days the range covers: all time counts from your first sale
     local first
@@ -2422,10 +2435,20 @@ ItemBoards = function(prof, rangeKey)
     local boards = {
         days = days,
         profit = Top(function(i) return i.profit > 0 end, "profit"),
-        roi = Top(function(i) return i.roi and i.roi > 0 and i.salesCount >= MIN_SALES_FOR_ROI end, "roi"),
+        roi = Top(function(i) return i.roi and i.roi > 0 and i.paidCount >= MIN_SALES_FOR_ROI end, "roi"),
         fastest = Top(function() return true end, "perDay"),
         held = {},
     }
+    -- Losing money: sold below cost, biggest loss first. Only items whose
+    -- paid sales lost (ROI under 0): looted ones would show just their
+    -- deposits as a loss.
+    local losing = {}
+    for _, item in ipairs(list) do
+        if item.profit < 0 and item.roi and item.roi < 0 then table.insert(losing, item) end
+    end
+    table.sort(losing, function(a, b) return a.profit < b.profit end)
+    for i = #losing, BOARD_SIZE + 1, -1 do losing[i] = nil end
+    boards.losing = losing
     -- What you could sell above break-even now (GetSellNow) goes first,
     -- with its gain: the chat line at login was easy to miss (user,
     -- 2026-10-27). The rest follow, longest held first as before.
