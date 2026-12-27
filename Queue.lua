@@ -1002,12 +1002,30 @@ function addon:QueueFromBank(q)
 end
 
 -- Where to go before crafting (user, 2026-12-27: "make sure the user knows
--- they have to visit the bank or vendor"): the bank, vendors, the AH (and
--- the neutral AH), the mailbox. Each: { kind, label, items, vendor }, items
+-- they have to visit the bank or vendor"): the AH (and the neutral AH),
+-- the mailbox, the bank, vendors: "i buy from the AH first because the
+-- mailbox is usually by the bank anyways" (user, 2026-12-27). Each: { kind, label, items, vendor }, items
 -- as { itemID, name, quantity }.
 function addon:QueueStops(q)
     local stops = {}
     if not q then return stops end
+    local own, neutral = {}, {}
+    for _, e in ipairs(q.buyAH or {}) do table.insert(e.neutral and neutral or own, e) end
+    if #own > 0 then table.insert(stops, { kind = "ah", label = "Buy on the AH", items = own }) end
+    if #neutral > 0 then table.insert(stops, { kind = "neutral", label = "Buy at the neutral AH", items = neutral }) end
+    -- Mail waiting for you that the queue uses
+    local mail = {}
+    for itemID, used in pairs(q.pool or {}) do
+        local n = used > 0 and addon.InMailCount and addon:InMailCount(itemID) or 0
+        if n > 0 then
+            table.insert(mail, { itemID = itemID, quantity = math.min(n, math.ceil(used - 0.0001)),
+                name = C_Item.GetItemNameByID(itemID) or ("item " .. itemID) })
+        end
+    end
+    if #mail > 0 then
+        table.sort(mail, function(a, b) return a.name < b.name end)
+        table.insert(stops, { kind = "mail", label = "Take from the mailbox", items = mail })
+    end
     local bank = addon:QueueFromBank(q)
     if #bank > 0 then
         table.insert(stops, { kind = "bank", label = "Take from the bank", items = bank,
@@ -1028,23 +1046,6 @@ function addon:QueueStops(q)
         table.insert(stops, { kind = "vendor", label = "Buy from a vendor", items = byVendor[v], vendor = v })
     end
     if #unknown > 0 then table.insert(stops, { kind = "vendor", label = "Buy from a vendor", items = unknown }) end
-    local own, neutral = {}, {}
-    for _, e in ipairs(q.buyAH or {}) do table.insert(e.neutral and neutral or own, e) end
-    if #own > 0 then table.insert(stops, { kind = "ah", label = "Buy on the AH", items = own }) end
-    if #neutral > 0 then table.insert(stops, { kind = "neutral", label = "Buy at the neutral AH", items = neutral }) end
-    -- Mail waiting for you that the queue uses
-    local mail = {}
-    for itemID, used in pairs(q.pool or {}) do
-        local n = used > 0 and addon.InMailCount and addon:InMailCount(itemID) or 0
-        if n > 0 then
-            table.insert(mail, { itemID = itemID, quantity = math.min(n, math.ceil(used - 0.0001)),
-                name = C_Item.GetItemNameByID(itemID) or ("item " .. itemID) })
-        end
-    end
-    if #mail > 0 then
-        table.sort(mail, function(a, b) return a.name < b.name end)
-        table.insert(stops, { kind = "mail", label = "Take from the mailbox", items = mail })
-    end
     return stops
 end
 

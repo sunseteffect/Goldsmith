@@ -97,8 +97,8 @@ local q = { buyVendor = { { itemID = THREAD, name = "Fine Thread", quantity = 4,
 local stops = addon:QueueStops(q)
 local kinds = {}
 for _, s in ipairs(stops) do table.insert(kinds, s.kind) end
-bench.Equal("stops in order", table.concat(kinds, ","), "vendor,ah,neutral")
-bench.Check("vendor stop knows the vendor", stops[1].vendor == v)
+bench.Equal("stops in order", table.concat(kinds, ","), "ah,neutral,vendor")
+bench.Check("vendor stop knows the vendor", stops[3].vendor == v)
 -- At the pinned vendor, the map pin goes
 addon.pinnedVendor = 3364
 bench.Fire("MERCHANT_SHOW")
@@ -106,7 +106,7 @@ bench.Advance(1)
 bench.Check("pin cleared at the vendor", addon.pinnedVendor == nil)
 bench.Fire("MERCHANT_CLOSED")
 bench.Advance(2)
-bench.Equal("one item named", addon:StopItemsText(stops[1].items), "4 Fine Thread")
+bench.Equal("one item named", addon:StopItemsText(stops[3].items), "4 Fine Thread")
 bench.Equal("two items named", addon:StopItemsText({ { quantity = 20, name = "Leaded Vial" }, { quantity = 4, name = "Fine Thread" } }),
     "20 Leaded Vial, 4 Fine Thread")
 bench.Equal("three: a count", addon:StopItemsText({ {}, {}, {} }), "3 items")
