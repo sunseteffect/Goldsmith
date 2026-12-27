@@ -1540,6 +1540,7 @@ local function PrintHelp()
     print("  /gsm tour - a short tour of the window")
     print("  /gsm news - what's new in this version")
     print("  /gsm scan - scan the AH for every price (at the AH)")
+    if addon.isForever then print("  /gsm disenchant - gear to disenchant, with the button") end
     print("  /gsm cooldowns - craft cooldowns on every character")
     print("  /gsm gathered - what was counted as gathered today, and what was skipped")
     print("  /gsm buffs - your buffs, and the crafting buffs Goldsmith has seen")

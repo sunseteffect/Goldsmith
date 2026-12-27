@@ -3879,12 +3879,19 @@ end
 -- costed at the average with Mysticmead's purchases and bouquet herbs
 -- (user, 2026-10-12: Sanguithorn 0.38g, Mana Lily 1.29g, Tranquility Bloom
 -- 1.32g, all gathered by the seller).
+-- Purchases only from the last SELLER_DAYS: older ones were most likely used
+-- or sold already (what the seller gathered or looted counts however old).
+-- Reaching back further costed 9 Iridescent Pearls bought for 7s 60c each at
+-- pearls from weeks before (up to 58s): -2g 07s, not a profit (user,
+-- 2026-11-25).
+local SELLER_DAYS = 7
 local function SellerCost(itemName, units, itemID)
     if not itemID then return nil end
     local realm = addon:RealmName()
+    local since = time() - SELLER_DAYS * 86400
     local list = {}
     for _, e in ipairs(addon.ledger:index().purchases[itemName] or {}) do
-        if e.itemID == itemID and addon:IsMyEntry(e) and (e.quantity or 0) > 0 then
+        if e.itemID == itemID and addon:IsMyEntry(e) and (e.quantity or 0) > 0 and (e.timestamp or 0) >= since then
             list[#list + 1] = { time = e.timestamp or 0, qty = e.quantity, each = (e.totalCopper or 0) / e.quantity }
         end
     end

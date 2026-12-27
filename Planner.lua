@@ -64,7 +64,8 @@ local function SalvagerElsewhere(profession)
     local c = addon:StatsChar()
     if c and c.professions and c.professions[profession] then return nil end
     for key, other in pairs(GoldsmithDB.characters) do
-        if other.professions and other.professions[profession] and addon:IsCharacterIncluded(key) then return key end
+        if other.professions and other.professions[profession] and addon:IsCharacterIncluded(key)
+            and addon:SameSide(key, c and KeyOf(c)) then return key end
     end
     return false
 end
@@ -84,7 +85,8 @@ local function MakerElsewhere(recipeID, preferred)
     if addon:KnowsRecipe(recipeID, own) then return nil end
     local knowers = {}
     for key, other in pairs(GoldsmithDB.characters) do
-        if key ~= own and other.knownRecipes and other.knownRecipes[recipeID] and addon:IsCharacterIncluded(key) then
+        if key ~= own and other.knownRecipes and other.knownRecipes[recipeID] and addon:IsCharacterIncluded(key)
+            and addon:SameSide(key, own) then
             if key == preferred then return key end
             table.insert(knowers, key)
         end
