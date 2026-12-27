@@ -103,12 +103,17 @@ local function MoneyRows(s)
     local flips = a.flipProfit or 0
     local trades = a.tradeProfit or 0
     -- AH buys sold on an AH again, less their deposits
-    local resold = (a.resaleProfit or 0) - (a.resaleDeposits or 0)
-    local fromAH = s.salesProfit - flips - trades - resold
+    -- Between your AH and the neutral one apart: each way on the hover
+    local toHome = (a.homeFlipProfit or 0) - (a.homeFlipDeposits or 0)
+    local toNeutral = (a.awayFlipProfit or 0) - (a.awayFlipDeposits or 0)
+    local between, betweenCount = toHome + toNeutral, (a.homeFlips or 0) + (a.awayFlips or 0)
+    local resold = (a.resaleProfit or 0) - (a.resaleDeposits or 0) - between
+    local fromAH = s.salesProfit - flips - trades - resold - between
     local rows = {
         { "Lifetime profit", Signed(s.profit), addon:MoneyColor(s.profit), tooltip = function(t)
             White(t, "Lifetime profit")
             Pair(t, "From crafts and gathering", Signed(fromAH))
+            if between ~= 0 then Pair(t, "From AH flips", Signed(between)) end
             if resold ~= 0 then Pair(t, "From reselling", Signed(resold)) end
             if flips ~= 0 then Pair(t, "From vendor flips", Signed(flips)) end
             if trades ~= 0 then Pair(t, "From trades", Signed(trades)) end
@@ -162,11 +167,24 @@ local function MoneyRows(s)
     -- After From crafts and gathering and From players' orders: AH buys sold on an AH
     -- again, AH buys sold to a vendor, sales in the trade window
     local more = {}
-    if resold ~= 0 or (a.resales or 0) > 0 then
+    if between ~= 0 or betweenCount > 0 then
+        more[#more + 1] = { "From AH flips", Signed(between), addon:MoneyColor(between), tooltip = function(t)
+            White(t, "From AH flips")
+            local function Way(label, count, made)
+                if count > 0 or made ~= 0 then
+                    Pair(t, string.format("%s (%s)", label, Count(count)), addon:Colorize(Signed(made), addon:MoneyColor(made)))
+                end
+            end
+            Way("Neutral AH to yours", a.homeFlips or 0, toHome)
+            Way("Yours to the neutral AH", a.awayFlips or 0, toNeutral)
+            Grey(t, "Bought at one auction house, sold at the other. After what you paid, the AH cut and deposits.")
+        end }
+    end
+    if resold ~= 0 or (a.resales or 0) > betweenCount then
         more[#more + 1] = { "From reselling", Signed(resold), addon:MoneyColor(resold), tooltip = function(t)
             White(t, "From reselling")
-            Pair(t, "Sales", Count(a.resales or 0))
-            Grey(t, "Items you bought on an AH and sold on one, less what you paid and their AH deposits.")
+            Pair(t, "Sales", Count((a.resales or 0) - betweenCount))
+            Grey(t, "Items you bought on an AH and sold there again, less what you paid and their AH deposits.")
         end }
     end
     if addon.isForever or (a.flips or 0) > 0 then

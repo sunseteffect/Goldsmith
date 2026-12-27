@@ -70,7 +70,9 @@ end
 -- agg = { sales, units, revenue, costed (sales with a cost), costedRevenue,
 -- cost, wins, ahCut, refunds, purchases, bought, spent, posts, posted,
 -- deposits, flips, flipProfit (AH buys sold to a vendor), trades, tradeProfit,
--- resales, resaleProfit, resaleDeposits (AH buys sold on an AH), first, byProf / byChar = { [key] = { sales, revenue,
+-- resales, resaleProfit, resaleDeposits (AH buys sold on an AH), of those
+-- between AHs (FlipWay): homeFlips, homeFlipProfit, homeFlipDeposits,
+-- awayFlips, awayFlipProfit, awayFlipDeposits, first, byProf / byChar = { [key] = { sales, revenue,
 -- costedRevenue, cost, deposits } }, byItem = { [name] = { sales, units,
 -- revenue, profit } }, days = { [YYYY-MM-DD] = profit }, best, worst
 -- (sales by profit), biggest (by gold), priciest (by gold each),
@@ -117,6 +119,31 @@ local function Resold(e)
     return not ((e.itemID and GoldsmithDB.craftLots[e.itemID]) or addon:GetCraftLotsByName(e.item))
 end
 
+-- A resale between auction houses (Forever; user, 2026-12-27: "can stats
+-- have a stat for flipping in between auction houses but then on hover show
+-- how much each way"): "home" bought at the neutral AH and sold at yours,
+-- "away" the other way, nil for one AH. Bought where most of the latest
+-- ones before it were; purchases, posts and sales at the neutral AH carry
+-- neutral (Core.lua).
+local function FlipWay(e)
+    if not addon.isForever then return nil end
+    local list, before = addon.ledger:index().purchases[e.item] or {}, e.soldAt or e.timestamp or 0
+    local left, there, here = math.max(e.quantity or 1, 1), 0, 0
+    for i = #list, 1, -1 do
+        local p = list[i]
+        if left <= 0 then break end
+        if (p.timestamp or 0) <= before and not p.trade then
+            local n = math.min(left, p.quantity or 1)
+            if p.neutral then there = there + n else here = here + n end
+            left = left - n
+        end
+    end
+    if there + here == 0 then return nil end
+    local boughtThere = there > here
+    if boughtThere == (e.neutral == true) then return nil end
+    return boughtThere and "home" or "away"
+end
+
 local function Accumulate(agg, e, estimateCost)
     local t = e.timestamp or 0
     if not agg.first or t < agg.first then agg.first = t end
@@ -151,7 +178,14 @@ local function Accumulate(agg, e, estimateCost)
             local profit = gold - cost
             if e.vendor then agg.flips, agg.flipProfit = (agg.flips or 0) + 1, (agg.flipProfit or 0) + profit end
             if e.trade then agg.trades, agg.tradeProfit = (agg.trades or 0) + 1, (agg.tradeProfit or 0) + profit end
-            if Resold(e) then agg.resales, agg.resaleProfit = (agg.resales or 0) + 1, (agg.resaleProfit or 0) + profit end
+            if Resold(e) then
+                agg.resales, agg.resaleProfit = (agg.resales or 0) + 1, (agg.resaleProfit or 0) + profit
+                local way = FlipWay(e)
+                if way then
+                    agg[way .. "Flips"] = (agg[way .. "Flips"] or 0) + 1
+                    agg[way .. "FlipProfit"] = (agg[way .. "FlipProfit"] or 0) + profit
+                end
+            end
             agg.costed, agg.costedRevenue, agg.cost = agg.costed + 1, agg.costedRevenue + gold, agg.cost + cost
             prof.costedRevenue, prof.cost = prof.costedRevenue + gold, prof.cost + cost
             char.costedRevenue, char.cost = char.costedRevenue + gold, char.cost + cost
@@ -165,7 +199,11 @@ local function Accumulate(agg, e, estimateCost)
         agg.posts, agg.posted, agg.deposits = agg.posts + 1, agg.posted + qty, agg.deposits + gold
         prof.deposits, char.deposits = prof.deposits + gold, char.deposits + gold
         agg.days[day] = (agg.days[day] or 0) - gold
-        if Resold(e) then agg.resaleDeposits = (agg.resaleDeposits or 0) + gold end
+        if Resold(e) then
+            agg.resaleDeposits = (agg.resaleDeposits or 0) + gold
+            local way = FlipWay(e)
+            if way then agg[way .. "FlipDeposits"] = (agg[way .. "FlipDeposits"] or 0) + gold end
+        end
     elseif not e.trade then
         -- (Items got in a trade spent no gold)
         agg.purchases, agg.bought, agg.spent = agg.purchases + 1, agg.bought + qty, agg.spent + gold
@@ -175,7 +213,8 @@ end
 
 local SUMS = { "sales", "units", "revenue", "costed", "costedRevenue", "cost", "wins", "ahCut", "refunds",
                "purchases", "bought", "spent", "posts", "posted", "deposits", "flips", "flipProfit", "trades", "tradeProfit",
-               "resales", "resaleProfit", "resaleDeposits" }
+               "resales", "resaleProfit", "resaleDeposits", "homeFlips", "homeFlipProfit", "homeFlipDeposits",
+               "awayFlips", "awayFlipProfit", "awayFlipDeposits" }
 local GROUP_SUMS = { "sales", "revenue", "costedRevenue", "cost", "deposits" }
 local ITEM_SUMS = { "sales", "units", "revenue", "profit" }
 

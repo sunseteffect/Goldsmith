@@ -242,7 +242,7 @@ local function RecordSale(sale)
     local pendingAt, offAH = addon:ClearPendingSale(sale.itemName, sale.count, sale.soldAt)
     if pendingAt and (not soldAt or pendingAt < soldAt) then soldAt = pendingAt end
     addon.ledger:addRevenue(prof, sale.itemName, sale.count, sale.net, costBasis, partial, sale.depositRefund,
-        costBasis and costSource, itemID, { soldAt = soldAt })
+        costBasis and costSource, itemID, { soldAt = soldAt, neutral = sale.neutral })
     -- Less what came off the AH count when it sold (pending, offAH)
     if sale.count - offAH > 0 then addon:AuctionSold(sale.itemName, sale.count - offAH, itemID) end
 
@@ -278,6 +278,8 @@ local function OnTakeMailMoney(index)
         -- The deposit is logged as a cost when posting, so its refund counts as revenue
         net = bid + (deposit or 0) - (consignment or 0),
         depositRefund = deposit or 0,
+        -- Sold at the neutral AH, from its cut (15% there, 5% at yours)
+        neutral = addon.isForever and bid and bid > 0 and (consignment or 0) / bid > 0.10 or nil,
         -- What it sold for before the cut, to match it to your post (its quality)
         bid = bid,
         -- When it sold (the entry's timestamp is when you collected it): the
@@ -510,7 +512,7 @@ local function RecordDeposit()
 
     local prof = addon:GetProfessionForItemName(post.name) or "Unassigned"
     addon.ledger:addCost(prof, post.name, post.quantity, post.deposit, "DEPOSIT", nil,
-        { postedID = post.itemID, sellLevel = post.level })
+        { postedID = post.itemID, sellLevel = post.level, neutral = addon.AtNeutralAH and addon:AtNeutralAH() or nil })
     addon:Notify("money", "Posted %s x%d, deposit %s", post.name, post.quantity, ChatGold(post.deposit))
 
     if addon.Refresh then

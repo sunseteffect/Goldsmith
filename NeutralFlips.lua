@@ -139,4 +139,30 @@ function addon:AddNeutralFlipLines(tooltip, e)
         or "Gear one at a time: see if it sells before you buy more.")
 end
 
+-- Once, for whoever ran the lab build: purchases didn't say which AH they
+-- were from. A character that posts mostly at the neutral AH is parked
+-- there, so theirs count as bought there (user, 2026-12-27, on the 51g that
+-- gives: "it looks right. i remember those"). From now on each says.
+local PARKED_POSTS = 10
+function addon:MarkOldNeutralBuys()
+    if not (addon.isForever and GoldsmithDB and GoldsmithDB.lab and addon.ledger) or GoldsmithDB.neutralBuysMarked then return end
+    GoldsmithDB.neutralBuysMarked = true
+    local posts, there = {}, {}
+    local all = addon.ledger:getAll()
+    for _, e in ipairs(all) do
+        if e.kind == "DEPOSIT" and e.character then
+            posts[e.character] = (posts[e.character] or 0) + 1
+            if e.neutral then there[e.character] = (there[e.character] or 0) + 1 end
+        end
+    end
+    for _, e in ipairs(all) do
+        local c = e.character
+        if e.type == "COST" and e.kind == "PURCHASE" and not e.trade and e.neutral == nil
+            and (there[c] or 0) >= PARKED_POSTS and there[c] * 2 > posts[c] then e.neutral = true end
+    end
+end
+local frame = CreateFrame("Frame")
+frame:RegisterEvent("PLAYER_LOGIN")
+frame:SetScript("OnEvent", function() addon:MarkOldNeutralBuys() end)
+
 _G.Goldsmith = addon
