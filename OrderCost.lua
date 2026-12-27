@@ -146,9 +146,13 @@ local CRAFT = {
     -- beside it (user, 2026-10-11: "is that per tonic or for all 5?";
     -- 2026-10-19: +29.54g here against the Crafts tab's +14.27g looked
     -- like they didn't agree, when one was a craft of about 2)
+    -- One craft's total only when a craft makes more than one: "5.00g each
+    -- (5.00g a craft)" said the same thing twice (declutter S25,
+    -- 2026-12-26)
     lines = function(p)
+        local several = math.abs(p.perCraft - 1) > 0.01
         local cost = (p.complete and "" or "at least ") .. Money(p.cost / p.perCraft) .. " each"
-            .. string.format(" (%s a craft)", Money(p.cost))
+            .. (several and string.format(" (%s a craft)", Money(p.cost)) or "")
         local second
         if not p.sellable then
             second = addon:Colorize("Can't be sold on the AH", "muted")
@@ -160,7 +164,7 @@ local CRAFT = {
             local profit = CraftWorth(p) - p.cost
             second = "Profit: " .. (p.complete and "" or "at most ")
                 .. addon:Colorize(addon:FormatSignedMoney(profit / p.perCraft), addon:MoneyColor(profit)) .. " each"
-                .. string.format(" (%s a craft)", addon:FormatSignedMoney(profit))
+                .. (several and string.format(" (%s a craft)", addon:FormatSignedMoney(profit)) or "")
         end
         return "Your materials: " .. cost, second
     end,
@@ -374,6 +378,7 @@ end
 -- The windows are part of Blizzard_Professions, loaded the first time a
 -- profession or the crafting orders open
 local pages = { { def = ORDER }, { def = CRAFT } }
+addon.CraftCostLines = CRAFT.lines -- for the bench
 
 -- After the setting changes, with the window open
 function addon:UpdateCraftCostLines()
