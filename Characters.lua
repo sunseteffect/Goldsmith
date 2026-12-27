@@ -1521,7 +1521,9 @@ function addon:InitializeCharacters()
                 stockPending = true
                 C_Timer.After(10, function()
                     stockPending = false
-                    if StockInUse() then addon:CountStockIfStale() end
+                    local function Count() if StockInUse() then addon:CountStockIfStale() end end
+                    -- Disenchanting: counted once it's done (Disenchant.lua)
+                    if not addon:AfterDisenchanting("stock", Count) then Count() end
                 end)
             end
         elseif not pending or event == "PLAYER_ENTERING_WORLD" then

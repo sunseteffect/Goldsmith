@@ -85,7 +85,7 @@ local function FillRow(r, row)
     end
     c.when:SetText(date("%b %d %H:%M", row.time))
     c.when:SetTextColor(addon:Color("muted"))
-    c.kind:SetText(row.kind)
+    c.kind:SetText(row.disenchant and "Disenchant" or row.kind)
     c.kind:SetTextColor(addon:Color(KIND_COLORS[row.kind]))
     c.item:SetText(ItemText(row) .. (row.crafts and row.crafts > 1
         and addon:Colorize(string.format("  %d crafts", row.crafts), "dim") or ""))
@@ -195,13 +195,16 @@ local function Tooltip(tooltip, row)
         end
         Line("Worth at the AH price", Money(row.worth))
         if row.kind == "Opened" then
+            local what = row.disenchant and "You paid for them" or "The box cost you"
             if row.cost then
-                Line("The box cost you", Money(row.cost))
+                Line(what, Money(row.cost))
                 Line("Profit after the AH cut", addon:FormatSignedMoney(row.profit), addon:MoneyColor(row.profit))
             else
-                Line("The box cost you", "not known", "dim")
+                Line(what, "not known", "dim")
             end
-            addon:Explain(tooltip, "From a box you crafted. The box's cost is shared over what came out by value, like a purchase.")
+            addon:Explain(tooltip, row.disenchant
+                and "Disenchanted that day. What you paid is shared over what came out by value, like a purchase."
+                or "From a box you crafted. The box's cost is shared over what came out by value, like a purchase.")
         else
             addon:Explain(tooltip, "Materials you got without buying: gathering, loot and opened bags (patron rewards, caches). They count at the AH price, since you could sell them instead.", 0.6, 0.6, 0.6, true)
         end
@@ -395,9 +398,10 @@ local function Create(parent)
     view.chips = {}
     local previous
     for _, kind in ipairs(KINDS) do
-        -- Forever has no crafting orders or crafted boxes
-        if not (addon.isForever and (kind.key == "Order" or kind.key == "Opened")) then
-            local chip = Chip(parent, kind.label, function()
+        -- Forever has no crafting orders or crafted boxes; its Opened rows
+        -- are your disenchants
+        if not (addon.isForever and kind.key == "Order") then
+            local chip = Chip(parent, addon.isForever and kind.key == "Opened" and "Disenchants" or kind.label, function()
                 ui.historyKind = kind.key
                 addon.RefreshWindow()
             end)

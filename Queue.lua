@@ -2066,6 +2066,8 @@ end
 local updatePending = false
 UpdateSoon = function()
     if updatePending then return end
+    -- Disenchanting: the queue waits until it's done (Disenchant.lua)
+    if addon:AfterDisenchanting("queue", UpdateSoon) then return end
     updatePending = true
     C_Timer.After(0.3, function()
         updatePending = false

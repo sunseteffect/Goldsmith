@@ -4968,7 +4968,9 @@ craftEvents:SetScript("OnEvent", function()
     craftUpdatePending = true
     C_Timer.After(0.3, function()
         craftUpdatePending = false
-        addon:UpdatePlanAsWork()
+        -- Disenchanting: the plan waits until it's done (Disenchant.lua)
+        local function Update() addon:UpdatePlanAsWork() end
+        if not addon:AfterDisenchanting("plan", Update) then Update() end
     end)
 end)
 

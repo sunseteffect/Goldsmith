@@ -2947,6 +2947,7 @@ History = function(filters)
                     local boxName = addon:KnownItemName(e.box) -- from your recipes when the game has it unloaded (user, 2026-10-12)
                     local recipe = addon:FindRecipeByOutput(boxName)
                     row.item, row.itemID, row.box = boxName, e.box, true
+                    row.disenchant = e.salvage == "disenchant" or nil -- its label and hover say so
                     row.boxProfession = recipe and recipe.profession
                 end
                 days[key] = row

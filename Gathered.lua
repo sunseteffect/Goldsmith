@@ -291,7 +291,8 @@ function addon:RecordGathered(itemID, qty, link, box, payout)
     version = version + 1
     -- No addon.Refresh: gathering is constant and costs would be worked
     -- out again every herb. Everything catches up on the next refresh.
-    return true
+    -- The entry too: a disenchant gives it a cost (Disenchant.lua)
+    return true, e
 end
 
 local function OnLoot(message)
