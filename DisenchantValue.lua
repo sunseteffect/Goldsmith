@@ -135,9 +135,13 @@ function addon:AddWayOutTooltipLines(tooltip, data, short)
     if out.best == "ah" then
         label, amount = "sell on the AH", "~" .. amount
     elseif out.best == "disenchant" then
-        label, amount = "disenchant it" .. (who ~= me and " on " .. (who:match("^([^%s-]+)") or who) or ""), about
+        label, amount = "disenchant it", about
+        -- Someone else's: whose, in their class color (user, 2026-12-27)
+        if who ~= me then
+            label = string.format("%s (%s)", label, addon:ClassColoredChar(who, who:match("^([^%s-]+)") or who))
+        end
     end
-    tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r " .. label, amount, GREEN[1], GREEN[2], GREEN[3], 1, 0.82, 0)
+    addon:TooltipLine(tooltip, label, amount, GREEN[1], GREEN[2], GREEN[3], 1, 0.82, 0)
     if short then return end
     local more = {}
     if out.best ~= "ah" and out.ahAny then table.insert(more, "AH ~" .. Money(out.ahAny)) end
@@ -150,7 +154,7 @@ function addon:AddWayOutTooltipLines(tooltip, data, short)
         table.insert(more, "one disenchant swings ±" .. Money(swing))
     end
     if #more == 0 or not addon:TooltipExtra() then return end
-    for _, text in ipairs(more) do tooltip:AddLine("  " .. text, 0.6, 0.6, 0.6) end
+    for _, text in ipairs(more) do tooltip:AddLine(addon:TooltipSubIndent(tooltip) .. text, 0.6, 0.6, 0.6) end
 end
 
 -- The first Salvager you use turns counting it on, unless you've chosen

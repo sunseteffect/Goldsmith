@@ -50,35 +50,47 @@ end
 local me = GoldsmithDB.characters[addon:CharKey()]
 for _, c in pairs(GoldsmithDB.characters) do if c.professions then c.professions.Enchanting = nil end end
 bench.HasNot("no enchanter: nothing about disenchanting", Hover(true), "isenchant")
-bench.Has("no enchanter: still the vendor", Hover(), "sell to a vendor")
+bench.Has("no enchanter: still the vendor", Hover(), "Sell to a vendor")
 me.professions = me.professions or {}
 me.professions.Enchanting = { skill = 1 }
 local plain = Hover()
 bench.Log(plain)
-bench.Has("disenchant it", plain, "disenchant it ~")
+bench.Has("disenchant it", plain, "\n  Disenchant it ~")
 bench.HasNot("the rest waits for Ctrl", plain, "vendor ")
 bench.Has("the Ctrl hint", plain, "Hold Ctrl")
 local ctrl = Hover(true)
-bench.Has("Ctrl: the vendor", ctrl, "  vendor ")
+bench.Has("Ctrl: the vendor", ctrl, "    vendor ")
 bench.Has("Ctrl: the swing", ctrl, "swings ±")
 prices[ITEM], rates[ITEM] = 5000, 0.5
-bench.Has("sells well for far more: the AH", Hover(), "sell on the AH ~")
-bench.Has("soulbound: disenchant", Hover(false, true), "disenchant it ~")
+bench.Has("sells well for far more: the AH", Hover(), "Sell on the AH ~")
+bench.Has("soulbound: disenchant", Hover(false, true), "Disenchant it ~")
 rates[ITEM] = 0.05
-bench.Has("rarely sells: disenchant", Hover(), "disenchant it ~")
+bench.Has("rarely sells: disenchant", Hover(), "Disenchant it ~")
 bench.Has("Ctrl: its AH price all the same", Hover(true), "AH ~")
 prices[ITEM], rates[ITEM] = 1200, 0.8
-bench.Has("the AH only a bit more: disenchant", Hover(), "disenchant it ~")
+bench.Has("the AH only a bit more: disenchant", Hover(), "Disenchant it ~")
 prices[ITEM] = nil
 Item(2000)
-bench.Has("a vendor pays more", Hover(), "sell to a vendor")
+bench.Has("a vendor pays more", Hover(), "Sell to a vendor")
 Item(100)
 
+-- One green "Goldsmith" heading, its lines indented under it (user,
+-- 2026-11-26; in main 2026-12-27)
+local function Headings(text) return select(2, ("\n" .. text .. "\n"):gsub("\nGoldsmith\n", "")) end
+bench.Equal("one heading", Headings(Hover(true)), 1)
+bench.HasNot("no Goldsmith in front of lines", Hover(true), "Goldsmith|r")
+addon:SetSetting("tooltips", "short")
+bench.Has("Short: on the line, no heading", Hover(), "Goldsmith|r disenchant it ~")
+bench.Equal("Short: no heading", Headings(Hover()), 0)
+addon:SetSetting("tooltips", "full")
+
 -- Someone else disenchants
+RAID_CLASS_COLORS = RAID_CLASS_COLORS or {}
+RAID_CLASS_COLORS.MAGE = { r = 0.25, g = 0.78, b = 0.92, colorStr = "ff3fc7eb", WrapTextInColorCode = function(_, t) return "|cff3fc7eb" .. t .. "|r" end }
 me.professions.Enchanting = nil
 local alt = addon:RealmName() and ("Bench Enchanter-" .. addon:RealmName())
-GoldsmithDB.characters[alt] = { name = "Bench Enchanter", realm = addon:RealmName(), professions = { Enchanting = { skill = 5 } } }
-bench.Has("says on whom", Hover(), "disenchant it on Bench ~")
+GoldsmithDB.characters[alt] = { name = "Bench Enchanter", realm = addon:RealmName(), class = "MAGE", professions = { Enchanting = { skill = 5 } } }
+bench.Has("says on whom", Hover(), "  Disenchant it (|cff3fc7ebBench|r) ~")
 bench.HasNot("soulbound: can't be mailed", Hover(true, true), "isenchant")
 addon:SetSetting("disenchantEverywhere", false)
 bench.HasNot("only on your enchanter: nothing here", Hover(true), "isenchant")

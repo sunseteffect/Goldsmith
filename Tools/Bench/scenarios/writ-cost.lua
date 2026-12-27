@@ -35,13 +35,13 @@ bench.Equal("asks for the gloves", writ.itemID, GLOVES)
 bench.Equal("one of them", writ.count, 1)
 bench.Equal("at the AH price", writ.cost, 700)
 local shown = Hover(WRIT, "Journeyman")
-bench.Has("cost to complete", shown, "cost to complete " .. addon:FormatMoney(700) .. " (1 Test Bench Gloves)", true)
+bench.Has("cost to complete", shown, "Cost to complete " .. addon:FormatMoney(700) .. " (1 Test Bench Gloves)", true)
 -- Rep since the 2026-12-08 hotfix: 175, 225, 300 (was 75, 125, 200)
-bench.Has("Journeyman: 175 rep", shown, "reward 175 rep (Journeyman), coin pouch", true)
-bench.Has("with the writ", shown, "with the writ " .. addon:FormatMoney(1700), true)
+bench.Has("Journeyman: 175 rep", shown, "Reward 175 rep (Journeyman), coin pouch", true)
+bench.Has("with the writ", shown, "With the writ " .. addon:FormatMoney(1700), true)
 -- Per point of rep, writ included, pouch average off: (17s - 24s) / 175,
--- 4c made per point (user, 2026-11-20; "made per rep +4c" since 2026-12-26)
-bench.Has("made per rep", shown, "made per rep " .. addon:PerRepText(-700 / 175) .. " (after pouch)", true)
+-- 4c made per point (user, 2026-11-20; "Made per rep +4c" since 2026-12-26)
+bench.Has("Made per rep", shown, "Made per rep " .. addon:PerRepText(-700 / 175) .. " (after pouch)", true)
 bench.Has("Artisan: 300 rep", Hover(WRIT, "Artisan"), "300 rep (Artisan)", true)
 -- The coin pouch's value (user, 2026-11-20), scaled by the hotfix's "up
 -- to" amounts: an estimate, so ~
@@ -71,7 +71,7 @@ bench.Equal("unknown item: no ID", addon:WritCost("Craftsman's Writ: Nothing Lik
 bench.AddItem(990954, "Craftsman's Writ: Test Bench Cloak", { stack = 1 })
 bench.AddItem(990955, "Test Bench Cloak", { stack = 1 })
 bench.Has("never listed: not seen on the AH", Hover(990954, "Journeyman"),
-    "cost to complete not seen on the AH (1 Test Bench Cloak)", true)
+    "Cost to complete not seen on the AH (1 Test Bench Cloak)", true)
 bench.HasNot("never listed: no cost per rep", Hover(990954, "Journeyman"), "per rep", true)
 -- A writ in the guides' list: its item by ID, though the game doesn't know
 -- the name (Moonsteel Broadsword said "no price"; user, 2026-11-20), and
@@ -94,17 +94,17 @@ GameTooltip.AddDoubleLine = function(_, left, right, _, _, _, r, g, b)
 end
 bench.AddItem(264067, "Craftsman's Writ: Wildvine Potion", { stack = 1 })
 local vine = Hover(264067, "Expert")
-bench.Has("hand in: NPC, zone, levels", vine, "hand in Spark Nilminer, Un'Goro Crater (48-55)", true)
-bench.Equal("level 90: green", colors["|cFF00FF00Goldsmith|r hand in"][2], 1)
+bench.Has("hand in: NPC, zone, levels", vine, "Hand in Spark Nilminer, Un'Goro Crater (48-55)", true)
+bench.Equal("level 90: green", colors["  Hand in"][2], 1)
 local unitLevel = UnitLevel
 UnitLevel = function() return 30 end
 Hover(264067, "Expert")
-bench.Equal("level 30: red", colors["|cFF00FF00Goldsmith|r hand in"][2], 0.25)
+bench.Equal("level 30: red", colors["  Hand in"][2], 0.25)
 UnitLevel = function() return 50 end
 Hover(264067, "Expert")
-bench.Equal("level 50: in range, yellow", colors["|cFF00FF00Goldsmith|r hand in"][2], 0.82)
+bench.Equal("level 50: in range, yellow", colors["  Hand in"][2], 0.82)
 UnitLevel = unitLevel
-bench.Has("no one knows: says so", Hover(WRIT, "Journeyman"), "hand in not known yet", true)
+bench.Has("no one knows: says so", Hover(WRIT, "Journeyman"), "Hand in not known yet", true)
 
 -- Turning one in saves where it went, over the guides'
 local quest = { title = "Craftsman's Writ: Test Bench Gloves", npc = "Test Customer", zone = "Wetlands" }
@@ -115,7 +115,7 @@ GetRealZoneText = function() return quest.zone end
 local unitName = UnitName
 UnitName = function(unit) if unit == "npc" then return quest.npc end return unitName(unit) end
 bench.Fire("QUEST_COMPLETE")
-bench.Has("turned in: saved", Hover(WRIT, "Journeyman"), "hand in Test Customer, Wetlands (20-30)", true)
+bench.Has("turned in: saved", Hover(WRIT, "Journeyman"), "Hand in Test Customer, Wetlands (20-30)", true)
 -- Done only once the quest is really turned in, and for good on this
 -- character: writs are one-time since 2026-12-08 (user, 2026-12-22)
 bench.Equal("window open: not done yet", addon:WritDone("Test Bench Gloves"), false)

@@ -126,13 +126,13 @@ function addon:AddCrateTooltipLines(tooltip, itemName, short, crateCost)
         if not o.cost then return "no price" end
         return FormatGold(o.cost)
     end
-    tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r cost to fill",
+    addon:TooltipLine(tooltip, "cost to fill",
         best.cost and (Cost(best) .. " (" .. best.name .. ")") or "no prices", 1, 1, 1, 1, 0.82, 0)
     if short then return end
     -- Each bundle's cost, under Cost to fill, with Ctrl (user, 2026-12-26:
     -- "indent the items under cost to fill and put them behind control")
     if addon:TooltipExtra() then
-        local indent = "  "
+        local indent = addon:TooltipSubIndent(tooltip)
         for i, o in ipairs(list) do
             local c = i == 1 and 1 or 0.8
             tooltip:AddDoubleLine(indent .. Label(o), Cost(o), c, c, c, c, c, c)
@@ -140,7 +140,7 @@ function addon:AddCrateTooltipLines(tooltip, itemName, short, crateCost)
     end
     if best.cost and crateCost then
         local total = crateCost + best.cost
-        tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r cost filled", FormatGold(total), 1, 1, 1, 1, 0.82, 0)
+        addon:TooltipLine(tooltip, "cost filled", FormatGold(total), 1, 1, 1, 1, 0.82, 0)
     end
 end
 
@@ -671,7 +671,7 @@ function addon:AddWritTooltipLines(tooltip, itemName, short, writCost, data)
     local writ = addon:WritCost(itemName)
     if not writ then return end
     local what = string.format("%d %s%s", writ.count, writ.name, writ.have >= writ.count and ", in bags" or "")
-    tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r cost to complete",
+    addon:TooltipLine(tooltip, "cost to complete",
         (writ.cost and FormatGold(writ.cost) or "not seen on the AH") .. " (" .. what .. ")", 1, 1, 1, 1, 0.82, 0)
     local read = WritLevel(tooltip, data)
     -- Kept for the trade tab, which has no hover to read (the guides'
@@ -683,19 +683,19 @@ function addon:AddWritTooltipLines(tooltip, itemName, short, writCost, data)
     local level = read or addon:WritLevelOf(writ.name)
     local rep = level and WRIT_REP[level]
     if rep then
-        tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r reward",
+        addon:TooltipLine(tooltip, "reward",
             string.format("%d rep (%s), coin pouch %s", rep, level, PouchText(level)), 1, 1, 1, 1, 1, 1)
     end
     -- Where it goes, colored by your level against the zone's: red under
     -- it, yellow in it, green over it
     local hand = addon:WritHandIn(writ.name)
     if hand then
-        tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r hand in", addon:HandInText(hand), 1, 1, 1, addon:ZoneLevelColor(hand))
+        addon:TooltipLine(tooltip, "hand in", addon:HandInText(hand), 1, 1, 1, addon:ZoneLevelColor(hand))
     else
-        tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r hand in", "not known yet", 1, 1, 1, 0.6, 0.6, 0.6)
+        addon:TooltipLine(tooltip, "hand in", "not known yet", 1, 1, 1, 0.6, 0.6, 0.6)
     end
     if not short and writ.cost and writCost then
-        tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r with the writ", FormatGold(writCost + writ.cost), 1, 1, 1, 1, 0.82, 0)
+        addon:TooltipLine(tooltip, "with the writ", FormatGold(writCost + writ.cost), 1, 1, 1, 1, 0.82, 0)
     end
     -- What each point of rep costs, writ included and the coin pouch's
     -- average taken off, to compare writs (user, 2026-11-20: "can you add
@@ -703,7 +703,7 @@ function addon:AddWritTooltipLines(tooltip, itemName, short, writCost, data)
     if rep and writ.cost then
         local net = writ.cost + (writCost or 0) - addon:WritPouch(level)
         local r, g, b = addon:Color(addon:PerRepColor(net))
-        tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r " .. (net < 0 and "made per rep" or "cost per rep"),
+        addon:TooltipLine(tooltip, net < 0 and "made per rep" or "cost per rep",
             addon:PerRepText(net / rep) .. " (after pouch)", 1, 1, 1, r, g, b)
     end
 end

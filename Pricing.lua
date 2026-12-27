@@ -4186,6 +4186,65 @@ end
 
 -- Tooltips
 
+-- Goldsmith's lines in a game item hover sit under one green "Goldsmith"
+-- header, indented, like TSM's block (user, 2026-11-26: "Goldsmith as a
+-- header. Then indented once all the goldsmith fields underneath it ...
+-- then there isn't all the goldsmith spam"). Each Goldsmith item hook runs
+-- between TooltipBegin and TooltipEnd; the header goes in before its first
+-- line, unless Goldsmith's lines from another hook end right there. Another addon's lines in between:
+-- a header again. Outside an item hover (Goldsmith's own windows share
+-- these lines), the green "Goldsmith" stays in front of each line.
+local hoverState = setmetatable({}, { __mode = "k" }) -- tooltip -> { open, added, last }
+local function ForgetHover(tooltip) hoverState[tooltip] = nil end
+for _, t in ipairs({ GameTooltip, ItemRefTooltip }) do
+    if t and t.HookScript then t:HookScript("OnTooltipCleared", ForgetHover) end
+end
+function addon:TooltipBegin(tooltip)
+    local s = hoverState[tooltip] or {}
+    hoverState[tooltip] = s
+    s.open, s.added = true, false
+    -- Short tooltips (Settings) are one line: a header would double it
+    s.inline = addon:Setting("tooltips") == "short"
+end
+function addon:TooltipEnd(tooltip)
+    local s = hoverState[tooltip]
+    if not s then return end
+    if s.added then s.last = tooltip:NumLines() end
+    s.open = false
+end
+-- In an item hover: the header in place, true
+local function UnderHeader(tooltip)
+    local s = hoverState[tooltip]
+    if not (s and s.open) or s.inline then return false end
+    if not s.added then
+        -- Goldsmith's last line is the tooltip's last: no new header (a
+        -- tooltip always has its item's name, so 0 lines is a fresh one)
+        local n = tooltip:NumLines() or 0
+        if not (s.last and n > 0 and s.last == n) then tooltip:AddLine("Goldsmith", 0, 1, 0) end
+        s.added = true
+    end
+    return true
+end
+-- A Goldsmith line: "  Break-even on yours" under the header, else
+-- "Goldsmith break-even on yours"
+function addon:TooltipLine(tooltip, left, right, lr, lg, lb, rr, rg, rb)
+    if UnderHeader(tooltip) then
+        left = "  " .. (left:gsub("^%l", string.upper))
+    else
+        left = "|cFF00FF00Goldsmith|r " .. left
+    end
+    tooltip:AddDoubleLine(left, right, lr, lg, lb, rr, rg, rb)
+end
+-- The indent for a line under a Goldsmith line (details, materials)
+function addon:TooltipSubIndent(tooltip)
+    return UnderHeader(tooltip) and "    " or "  "
+end
+-- A one-sided line at a Goldsmith line's level (the Ctrl hint)
+function addon:TooltipText(tooltip, text, r, g, b)
+    UnderHeader(tooltip)
+    tooltip:AddLine("  " .. text, r, g, b)
+end
+
 -- Detail lines (grey, indented: where a number comes from, whose stats,
 -- the AH price under the profit) show only while Ctrl is held; the item
 -- tooltip then ends with one "Hold Ctrl for details" line instead (user,
@@ -4204,7 +4263,7 @@ end
 function addon:TooltipExtra() return Extra() end
 local function Detail(tooltip, text)
     if IsControlKeyDown() then
-        tooltip:AddLine("  " .. text, 0.6, 0.6, 0.6)
+        tooltip:AddLine(addon:TooltipSubIndent(tooltip) .. text, 0.6, 0.6, 0.6)
     else
         detailHidden = true
         addon:Explain(tooltip, text)
@@ -4324,7 +4383,7 @@ local function AddTooltipLines(tooltip, data)
         local spent = own and ownSource and ownSource:find("crafted") and addon:GoldSpentEach(name, nil, data.id)
         local breakEven = spent or own
         if own and own > 0 and ownSource ~= "gathered" and breakEven > 0 then
-            tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r break-even on yours",
+            addon:TooltipLine(tooltip, "break-even on yours",
                 FormatGold(breakEven / (1 - AH_CUT)) .. (ownPartial and "+" or ""), 1, 1, 1, BR, BG, BB)
             shownBreakEven = true
         elseif not own then
@@ -4332,13 +4391,13 @@ local function AddTooltipLines(tooltip, data)
             -- crafted yet). Nothing to post, so with Ctrl.
             local unitCost, partial = addon:GetUnitCostBasis(name)
             if unitCost and unitCost > 0 and Extra() then
-                tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r break-even price",
+                addon:TooltipLine(tooltip, "break-even price",
                     FormatGold(unitCost / (1 - AH_CUT)) .. (partial and "+" or ""), 1, 1, 1, BR, BG, BB)
             end
         end
     end
     if own and (short or not shownBreakEven or Extra()) then
-        tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r yours cost you",
+        addon:TooltipLine(tooltip, "yours cost you",
             string.format("%s%s each", FormatGold(own), ownPartial and "+" or ""), 1, 1, 1, 1, 1, 1)
         if not short then
             local list = {}
@@ -4362,8 +4421,9 @@ local function AddTooltipLines(tooltip, data)
     if not recipe and not addon:OtherTooltipHasPrice() then
         local price = addon:GetAHPrice(data.id)
         if price then
-            tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r AH price",
-                string.format("%s (%s)", FormatGold(price), addon:AHPriceAgeText(data.id) or "?"), 1, 1, 1, 1, 1, 1)
+            -- Its age on the left, the money on the right with the others'
+            addon:TooltipLine(tooltip, string.format("AH price (%s)", addon:AHPriceAgeText(data.id) or "?"),
+                FormatGold(price), 1, 1, 1, 1, 1, 1)
         end
     end
 
@@ -4378,7 +4438,7 @@ local function AddTooltipLines(tooltip, data)
         local pct = insight.diff * 100
         local r, g, b = 0.8, 0.8, 0.8
         if pct <= -15 then r, g, b = 0.3, 1, 0.3 elseif pct >= 15 then r, g, b = 1, 0.6, 0.2 end
-        tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r vs usual price",
+        addon:TooltipLine(tooltip, "today vs usual",
             string.format("%+.0f%% (usual %s, %s)", pct, FormatGold(insight.usual),
                 insight.regional and "region, 7 days" or (insight.days .. " days")),
             1, 1, 1, r, g, b)
@@ -4391,12 +4451,12 @@ local function AddTooltipLines(tooltip, data)
         local demand, demandSource = addon:GetDemand(data.id, name)
         if demand then
             local r, g, b = addon:Color(addon:DemandColor(demand, data.id))
-            tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r sold per day", string.format("%s (%s)", addon:FormatDemand(demand), demandSource), 1, 1, 1, r, g, b)
+            addon:TooltipLine(tooltip, "sold per day", string.format("%s (%s)", addon:FormatDemand(demand), demandSource), 1, 1, 1, r, g, b)
         end
         local rate = addon:GetSaleRate(data.id)
         if rate then
             local r, g, b = addon:Color(addon:SaleRateColor(rate))
-            tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r sale rate", addon:FormatSaleRate(rate) .. " of listings sell", 1, 1, 1, r, g, b)
+            addon:TooltipLine(tooltip, "sale rate", addon:FormatSaleRate(rate) .. " of listings sell", 1, 1, 1, r, g, b)
         end
     end
     -- A Waylaid Crate (Forever): what filling it costs
@@ -4421,7 +4481,7 @@ local function AddTooltipLines(tooltip, data)
     -- One hint in place of the hidden lines; the Shift breakdown is
     -- named too, its own hint being one of them
     if detailHidden then
-        tooltip:AddLine(recipe and "  Hold Ctrl for details, Shift for material costs" or "  Hold Ctrl for details",
+        addon:TooltipText(tooltip, recipe and "Hold Ctrl for details, Shift for material costs" or "Hold Ctrl for details",
             0.6, 0.6, 0.6)
     end
 end
@@ -4447,7 +4507,7 @@ function addon:AddRecipeTooltipLines(tooltip, recipe, itemID, showBreakdown, sho
     -- With Ctrl when there's a profit to show: the profit is what you act
     -- on, and Short keeps both.
     if short or not info.profit or Extra() then
-        tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r cost to craft now", costText, 1, 1, 1, 1, 1, 1)
+        addon:TooltipLine(tooltip, "cost to craft now", costText, 1, 1, 1, 1, 1, 1)
     end
 
     -- Profit if sold at the current AH price, after the AH cut
@@ -4461,9 +4521,8 @@ function addon:AddRecipeTooltipLines(tooltip, recipe, itemID, showBreakdown, sho
             profitText = profitText .. string.format(" (%d%%)", m)
         end
         -- Unknown costs can only lower the profit, so it's an upper bound
-        local label = info.partial and "|cFF00FF00Goldsmith|r profit crafting now (at most)"
-            or "|cFF00FF00Goldsmith|r profit crafting now"
-        tooltip:AddDoubleLine(label, profitText, 1, 1, 1, r, g, b)
+        local label = info.partial and "profit crafting now (at most)" or "profit crafting now"
+        addon:TooltipLine(tooltip, label, profitText, 1, 1, 1, r, g, b)
         -- Without Auctionator or TSM the price itself, not just its age:
         -- nothing else in the tooltip shows it then (2026-10-09). A line of
         -- its own, not a Ctrl detail: the profit is that price less the
@@ -4472,8 +4531,8 @@ function addon:AddRecipeTooltipLines(tooltip, recipe, itemID, showBreakdown, sho
             if addon:OtherTooltipHasPrice() then
                 Detail(tooltip, "AH price " .. info.priceAgeText)
             elseif Extra() then
-                tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r AH price",
-                    string.format("%s each (%s)", FormatGold(info.price), info.priceAgeText), 1, 1, 1, 1, 1, 1)
+                addon:TooltipLine(tooltip, string.format("AH price (%s)", info.priceAgeText),
+                    FormatGold(info.price) .. " each", 1, 1, 1, 1, 1, 1)
             end
         end
     end
@@ -4481,12 +4540,12 @@ function addon:AddRecipeTooltipLines(tooltip, recipe, itemID, showBreakdown, sho
 
     if info.demand and Extra() then
         local r, g, b = addon:Color(addon:DemandColor(info.demand, itemID))
-        tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r sold per day",
+        addon:TooltipLine(tooltip, "sold per day",
             string.format("%s (%s)", addon:FormatDemand(info.demand), info.demandSource), 1, 1, 1, r, g, b)
     end
     if info.saleRate and Extra() then
         local r, g, b = addon:Color(addon:SaleRateColor(info.saleRate))
-        tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r sale rate",
+        addon:TooltipLine(tooltip, "sale rate",
             addon:FormatSaleRate(info.saleRate) .. " of listings sell", 1, 1, 1, r, g, b)
     end
 
@@ -4513,7 +4572,7 @@ function addon:AddRecipeTooltipLines(tooltip, recipe, itemID, showBreakdown, sho
 
     if showBreakdown then
         for _, part in ipairs(info.breakdown) do
-            local left = string.format("  %sx %s", FormatQuantity(part.quantity), part.name)
+            local left = addon:TooltipSubIndent(tooltip) .. string.format("%sx %s", FormatQuantity(part.quantity), part.name)
             local source = part.source
             if source == "AH price" then
                 source = "AH, " .. (part.ageText or "age unknown")
@@ -5261,7 +5320,11 @@ function addon:InitializePricing()
         end
     end)
 
-    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, AddTooltipLines)
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
+        addon:TooltipBegin(tooltip)
+        AddTooltipLines(tooltip, data)
+        addon:TooltipEnd(tooltip)
+    end)
 
     -- Tooltips don't redraw on key presses, so redraw on Shift to show or
     -- hide the material breakdown, and on Ctrl for the detail lines (Detail),

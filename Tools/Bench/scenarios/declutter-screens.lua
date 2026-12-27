@@ -142,12 +142,12 @@ end
 bench.Check("a crafted item with a profit (what this tests)", itemID ~= nil)
 if itemID then
     local plain, ctrl = Hover(itemID), Hover(itemID, true)
-    bench.Has("profit on its own", plain, "profit crafting now", true)
-    bench.HasNot("cost to craft waits for Ctrl", plain, "cost to craft now", true)
-    if demand then bench.HasNot("sold per day waits for Ctrl", plain, "sold per day", true) end
+    bench.Has("profit on its own", plain, "Profit crafting now", true)
+    bench.HasNot("cost to craft waits for Ctrl", plain, "Cost to craft now", true)
+    if demand then bench.HasNot("sold per day waits for Ctrl", plain, "Sold per day", true) end
     bench.Has("the Ctrl hint", plain, "Hold Ctrl", true)
-    bench.Has("Ctrl: cost to craft", ctrl, "cost to craft now", true)
-    if demand then bench.Has("Ctrl: sold per day", ctrl, "sold per day", true) end
+    bench.Has("Ctrl: cost to craft", ctrl, "Cost to craft now", true)
+    if demand then bench.Has("Ctrl: sold per day", ctrl, "Sold per day", true) end
 end
 
 bench.Done()

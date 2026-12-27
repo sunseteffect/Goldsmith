@@ -26,13 +26,13 @@ addon.ledger:addCost("Unassigned", "Bench Gloves", 1, 3499, "PURCHASE", GLOVES)
 addon.ledger:addCost("Unassigned", "Bench Cloak", 1, 2000, "PURCHASE", CLOAK)
 
 local shown = Hover(GLOVES, "Bench Gloves")
-bench.Has("in your bags, unbound: break-even", shown, "break-even on yours")
+bench.Has("in your bags, unbound: break-even", shown, "Break-even on yours")
 
 shown = Hover(GLOVES, "Bench Gloves", "Soulbound", "Hands")
-bench.HasNot("worn, Soulbound: no break-even", shown, "break-even")
-bench.Has("worn: still what it cost you", shown, "yours cost you")
+bench.HasNot("worn, Soulbound: no break-even", shown, "Break-even")
+bench.Has("worn: still what it cost you", shown, "Yours cost you")
 
 shown = Hover(CLOAK, "Bench Cloak")
-bench.HasNot("bind on pickup: no break-even", shown, "break-even")
-bench.Has("bind on pickup: still what it cost you", shown, "yours cost you")
+bench.HasNot("bind on pickup: no break-even", shown, "Break-even")
+bench.Has("bind on pickup: still what it cost you", shown, "Yours cost you")
 bench.Done()
