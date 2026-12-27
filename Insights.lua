@@ -2402,6 +2402,113 @@ function addon:GetItemBoards(prof, rangeKey)
     return store[id]
 end
 
+-- The share of each item's sales that came out of your disenchants
+-- (DisenchantedUnits), for one "Disenchanting" row on the profit and
+-- ROI boards. Each disenchant's cost goes to what that roll gave, so
+-- Greater Eternal Essence read +11g 90s while the dust from the same
+-- greens lost 13g (user, 2026-11-30): only the whole is a real number.
+-- Units no logged disenchant covers join the row without their cost (a
+-- guess, see DisenchantedUnits): cost and costedSales are what the row
+-- counts, itemCost and itemCostedSales what comes off the item.
+-- Returns { [name] = { units, sales, cost, costedSales, itemCost,
+-- itemCostedSales, fullSales, count } } or nil.
+local function DisenchantShares(prof, since)
+    if not addon.isForever then return nil end
+    local shares
+    for i, e in ipairs(addon.ledger:getAll()) do
+        if i % 8 == 0 then addon:Yield() end
+        if e.type == "REVENUE" and e.item and (prof == "All" or e.profession == prof)
+            and (not since or e.timestamp >= since) then
+            local de, unlogged = addon:DisenchantedUnits(e)
+            de = math.min(de, e.quantity)
+            unlogged = math.min(unlogged or 0, e.quantity - de)
+            local units = de + unlogged
+            if units > 0 then
+                shares = shares or {}
+                local s = shares[e.item]
+                if not s then
+                    s = { units = 0, sales = 0, cost = 0, costedSales = 0, itemCost = 0, itemCostedSales = 0,
+                          fullSales = 0, count = 0 }
+                    shares[e.item] = s
+                end
+                local part, known = units / e.quantity, de / e.quantity
+                s.count = s.count + 1
+                s.units = s.units + units
+                s.sales = s.sales + e.totalCopper * part
+                local cost = e.costBasis
+                if not cost then
+                    local unit = addon:EstimateSaleCost(e.item)
+                    cost = unit and unit * e.quantity
+                end
+                if cost then
+                    s.cost = s.cost + cost * known
+                    s.costedSales = s.costedSales + e.totalCopper * known
+                    s.itemCost = s.itemCost + cost * part
+                    s.itemCostedSales = s.itemCostedSales + e.totalCopper * part
+                end
+                if units >= e.quantity then s.fullSales = s.fullSales + 1 end
+            end
+        end
+    end
+    return shares
+end
+
+-- The boards' items with what came out of disenchants taken out, and the
+-- "Disenchanting" row holding it (with each material's units and sales in
+-- mats). A copy where it changes: SalesByItem's items are shared.
+local function GroupDisenchants(list, shares)
+    if not shares then return list end
+    local out = {}
+    local group = { name = "Disenchanting", disenchant = true, profession = "Enchanting", units = 0, sales = 0,
+        cost = 0, costedSales = 0, deposits = 0, salesCount = 0, mats = {} }
+    for _, item in ipairs(list) do
+        local s = shares[item.name]
+        if not s then
+            table.insert(out, item)
+        else
+            -- Its deposits go with its sales, by share
+            local part = item.sales > 0 and s.sales / item.sales or 1
+            local deposits = item.deposits * part
+            group.units = group.units + s.units
+            group.sales = group.sales + s.sales
+            group.cost = group.cost + s.cost
+            group.costedSales = group.costedSales + s.costedSales
+            group.deposits = group.deposits + deposits
+            group.salesCount = group.salesCount + s.count
+            group.firstSale = math.min(group.firstSale or item.firstSale, item.firstSale)
+            table.insert(group.mats, { name = item.name, itemID = item.itemID, units = s.units, sales = s.sales })
+            local rest = item.salesCount - s.fullSales
+            if rest > 0 and item.units - s.units > 0 then
+                local copy = {}
+                for k, v in pairs(item) do copy[k] = v end
+                copy.units = item.units - s.units
+                copy.sales = item.sales - s.sales
+                copy.cost = item.cost - s.itemCost
+                copy.costedSales = item.costedSales - s.itemCostedSales
+                copy.deposits = item.deposits - deposits
+                copy.salesCount = rest
+                copy.profit = copy.costedSales - copy.cost - copy.deposits
+                -- ROI on its sales that cost something (BuildSalesByItem),
+                -- less the disenchanted ones' share
+                copy.paidCost = math.max(0, (item.paidCost or 0) - s.itemCost)
+                copy.paidSales = math.max(0, (item.paidSales or 0) - s.itemCostedSales)
+                copy.paidCount = math.max(0, (item.paidCount or 0) - s.fullSales)
+                local paidDeposits = copy.sales > 0 and copy.deposits * copy.paidSales / copy.sales or 0
+                copy.roi = copy.paidCost > 0 and ((copy.paidSales - copy.paidCost - paidDeposits) / copy.paidCost * 100) or nil
+                table.insert(out, copy)
+            end
+        end
+    end
+    if group.salesCount > 0 then
+        group.profit = group.costedSales - group.cost - group.deposits
+        group.roi = group.cost > 0 and (group.profit / group.cost * 100) or nil
+        group.paidCount = group.salesCount -- each costs the item disenchanted
+        table.sort(group.mats, function(a, b) return a.sales > b.sales end)
+        table.insert(out, group)
+    end
+    return out
+end
+
 ItemBoards = function(prof, rangeKey)
     local since = addon:DateRangeStart(rangeKey)
     local _, byName = ItemIndex()
@@ -2421,9 +2528,12 @@ ItemBoards = function(prof, rangeKey)
     local days = addon:GetDateRange(rangeKey).days
         or (first and math.max(math.ceil((time() - first) / 86400), 1)) or 1
 
-    local function Top(filter, key)
+    -- Profit, ROI and losses: disenchant materials as one row (fastest
+    -- sellers keep each item: how fast it sells is real)
+    local grouped = GroupDisenchants(list, DisenchantShares(prof, since))
+    local function Top(from, filter, key)
         local out = {}
-        for _, item in ipairs(list) do
+        for _, item in ipairs(from) do
             if filter(item) then table.insert(out, item) end
         end
         table.sort(out, function(a, b) return a[key] > b[key] end)
@@ -2434,16 +2544,16 @@ ItemBoards = function(prof, rangeKey)
 
     local boards = {
         days = days,
-        profit = Top(function(i) return i.profit > 0 end, "profit"),
-        roi = Top(function(i) return i.roi and i.roi > 0 and i.paidCount >= MIN_SALES_FOR_ROI end, "roi"),
-        fastest = Top(function() return true end, "perDay"),
+        profit = Top(grouped, function(i) return i.profit > 0 end, "profit"),
+        roi = Top(grouped, function(i) return i.roi and i.roi > 0 and (i.paidCount or 0) >= MIN_SALES_FOR_ROI end, "roi"),
+        fastest = Top(list, function() return true end, "perDay"),
         held = {},
     }
     -- Losing money: sold below cost, biggest loss first. Only items whose
     -- paid sales lost (ROI under 0): looted ones would show just their
     -- deposits as a loss.
     local losing = {}
-    for _, item in ipairs(list) do
+    for _, item in ipairs(grouped) do
         if item.profit < 0 and item.roi and item.roi < 0 then table.insert(losing, item) end
     end
     table.sort(losing, function(a, b) return a.profit < b.profit end)

@@ -48,6 +48,14 @@ function addon:DisenchantDB()
         GoldsmithDB.settings = GoldsmithDB.settings or {}
         local s = GoldsmithDB.settings
         if s.salvager == nil then s.salvager = lab.salvager end
+        for id in pairs(lab.deKeep or {}) do addon:SetKept(id, C_Item.GetItemNameByID(id) or ("item " .. id), true) end
+        if lab.deHeld then
+            db.held = db.held or {}
+            for key, rec in pairs(lab.deHeld) do
+                db.held[key] = db.held[key] or { bank = rec.bank, bankTime = rec.bankTime, mail = rec.mail,
+                    mailTime = rec.mailTime, sent = rec.sent }
+            end
+        end
         if s.disenchantEverywhere == nil and lab.deBuyHere then s.disenchantEverywhere = false end
         if s.disenchantEach == nil then s.disenchantEach = lab.deMinEach end
         if s.disenchantReturn == nil then s.disenchantReturn = lab.deReturn or 5 end
@@ -414,6 +422,93 @@ local function PointedItem()
     if not (TooltipUtil and TooltipUtil.GetDisplayedItem and GameTooltip and GameTooltip:IsShown()) then return nil end
     local ok, _, _, id = pcall(TooltipUtil.GetDisplayedItem, GameTooltip)
     return ok and type(id) == "number" and id or nil
+end
+
+---------------------------------------------------------------------------
+-- What they made
+---------------------------------------------------------------------------
+
+-- Since a time: { count, costed (ones you bought or crafted), cost, worth
+-- (all materials at what they sell for today, after the cut), costedWorth,
+-- mats = { [itemID] = qty } }
+function addon:DisenchantResults(since)
+    local r = { count = 0, costed = 0, cost = 0, worth = 0, costedWorth = 0, mats = {} }
+    local each = {}
+    for _, d in ipairs(addon:DisenchantDB().log) do
+        if (d.time or 0) >= since then
+            r.count = r.count + 1
+            local worth = 0
+            for id, qty in pairs(d.mats or {}) do
+                r.mats[id] = (r.mats[id] or 0) + qty
+                if not each[id] then
+                    -- Slow sellers at full price: this is what you got, not
+                    -- a bet on buying
+                    local value, slow = addon:DisenchantMaterialValue(id)
+                    each[id] = (value or 0) * (slow and 2 or 1)
+                end
+                worth = worth + each[id] * qty
+            end
+            r.worth = r.worth + worth
+            if d.cost then
+                r.costed, r.cost, r.costedWorth = r.costed + 1, r.cost + d.cost, r.costedWorth + worth
+            end
+        end
+    end
+    return r
+end
+
+-- How many of a sale's units came out of your disenchants: the lots its
+-- cost came from (newest before the sale, the seller's own first, as
+-- SellerCost picks them, else anyone's) that are disenchant materials
+-- (gathered box entries marked salvage = "disenchant"). 0 when none.
+-- The Items tab sells them as one "Disenchanting" row (Insights.lua).
+-- Second value: units nothing you logged covers, from disenchants before
+-- the log or missed by it (a disenchant material can't come from anywhere
+-- else). Their cost is a guess: 11 Illusion Dust were costed at the 1g each
+-- of the 2 logged from one bad roll, the sale counted as not disenchanted,
+-- and the dust topped Losing money at -9g 25s (user, 2026-12-26).
+local SELLER_DAYS = 7
+function addon:DisenchantedUnits(e)
+    if e.type ~= "REVENUE" or not e.item or (e.quantity or 0) <= 0 then return 0, 0 end
+    local gathered = addon:GatheredIndex()[e.item]
+    local any = false
+    for _, g in ipairs(gathered or {}) do
+        if g.salvage == "disenchant" then any = true break end
+    end
+    if not any then return 0, 0 end
+    local before = e.timestamp or time()
+    local realm = addon:RealmName()
+    local seller = e.character and addon:CharKeyFor(e.character, e.realm or realm)
+    local function Covered(own)
+        local function Mine(x)
+            return not own or (x.character ~= nil and addon:CharKeyFor(x.character, x.realm or realm) == seller)
+        end
+        local list = {}
+        for _, p in ipairs(addon.ledger:index().purchases[e.item] or {}) do
+            local t = p.timestamp or 0
+            if (p.quantity or 0) > 0 and t <= before and (not own or t >= before - SELLER_DAYS * 86400)
+                and (not e.itemID or p.itemID == e.itemID) and Mine(p) then
+                list[#list + 1] = { time = t, qty = p.quantity }
+            end
+        end
+        for _, g in ipairs(gathered) do
+            if (g.qty or 0) > 0 and (g.time or 0) <= before and (not e.itemID or g.itemID == e.itemID) and Mine(g) then
+                list[#list + 1] = { time = g.time or 0, qty = g.qty, de = g.salvage == "disenchant" }
+            end
+        end
+        table.sort(list, function(a, b) return a.time > b.time end)
+        local covered, de = 0, 0
+        for _, a in ipairs(list) do
+            local take = math.min(a.qty, e.quantity - covered)
+            covered = covered + take
+            if a.de then de = de + take end
+            if covered >= e.quantity then return de, 0 end
+        end
+        if not own then return de, e.quantity - covered end
+    end
+    local de, unlogged = Covered(true)
+    if not de then de, unlogged = Covered(false) end
+    return de, unlogged
 end
 
 do

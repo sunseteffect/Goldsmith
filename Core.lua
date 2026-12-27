@@ -999,6 +999,8 @@ end
 local function AddItemBuy(b)
     local prof = addon:GetProfessionForItemName(b.name) or "Unassigned"
     local entry = addon.ledger:addCost(prof, b.name, b.quantity, b.spent, "PURCHASE", b.itemID)
+    -- It waits in this character's mail, to disenchant (DisenchantPanel.lua)
+    if b.itemID then addon:DisenchantMailed(addon:CharKey(), { { b.itemID, b.quantity or 1 } }) end
     if b.quantity > 1 then
         addon:Notify("money", "Bought %s x%d for %s", b.name, b.quantity, ChatGold(b.spent))
     else
@@ -1574,6 +1576,8 @@ SlashCmdList["GOLDSMITH"] = function(msg)
         addon:ShowNews()
     elseif cmd == "scan" then
         addon:ScanAH(false)
+    elseif (cmd == "de" or cmd == "disenchant") and addon.isForever then
+        addon:OpenDisenchant()
     elseif cmd == "stats" then
         addon:DumpCraftingStats()
     elseif cmd == "salvage" then

@@ -262,7 +262,9 @@ local function RowTooltip(tooltip, item)
         end
         tooltip:AddDoubleLine("Cost", Money(plan.cost), 0.8, 0.8, 0.8, 1, 1, 1)
         if plan.revenue then
-            tooltip:AddDoubleLine("Sells for", Money(plan.revenue), 0.8, 0.8, 0.8, 1, 1, 1)
+            tooltip:AddDoubleLine(plan.exit and plan.exit.kind == "disenchant" and "Disenchants for" or "Sells for",
+                Money(plan.revenue), 0.8, 0.8, 0.8, 1, 1, 1)
+            if plan.exit then addon:AddCraftExitLines(tooltip, plan.exit, plan.price) end
             local r, g, b = addon:Color(addon:MoneyColor(plan.profit))
             tooltip:AddDoubleLine("Profit", Signed(plan.profit), 0.8, 0.8, 0.8, r, g, b)
             -- The same gaps as the star on its profit (QueueRowGap)

@@ -42,6 +42,8 @@ DisenchantData.lua
 Disenchant.lua
 DisenchantValue.lua
 DisenchantBuy.lua
+DisenchantCraft.lua
+DisenchantPanel.lua
 Vendor.lua
 Mail.lua
 Bank.lua

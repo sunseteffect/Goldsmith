@@ -4527,7 +4527,8 @@ function addon:AddRecipeTooltipLines(tooltip, recipe, itemID, showBreakdown, sho
         -- nothing else in the tooltip shows it then (2026-10-09). A line of
         -- its own, not a Ctrl detail: the profit is that price less the
         -- cost (user, 2026-10-11: "can it show the AH price?")
-        if not short then
+        -- Not when the profit is from disenchanting it: the line on top says so
+        if not short and info.price and not info.exit then
             if addon:OtherTooltipHasPrice() then
                 Detail(tooltip, "AH price " .. info.priceAgeText)
             elseif Extra() then

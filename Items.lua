@@ -172,6 +172,16 @@ end
 
 -- Landing page: leaderboards
 
+-- The "Disenchanting" row (Insights.lua GroupDisenchants): what each
+-- material sold, one per line, and why it's one row
+local function DisenchantLines(tooltip, i)
+    if not i.disenchant then return end
+    for _, m in ipairs(i.mats) do
+        tooltip:AddDoubleLine("    " .. m.name .. " x" .. m.units, Money(m.sales), 0.7, 0.7, 0.7, 0.9, 0.9, 0.9)
+    end
+    addon:Explain(tooltip, "One row: each roll's cost goes to what it gave, so only the total is real.", 0.6, 0.6, 0.6, true)
+end
+
 local BOARDS = {
     {
         key = "profit", title = "Most profit earned",
@@ -181,6 +191,7 @@ local BOARDS = {
             tooltip:AddDoubleLine("Sold", tostring(i.units), 0.8, 0.8, 0.8, 1, 1, 1)
             tooltip:AddDoubleLine("Sales", Money(i.sales), 0.8, 0.8, 0.8, 1, 1, 1)
             tooltip:AddDoubleLine("Profit", Signed(i.profit), 0.8, 0.8, 0.8, 0.37, 0.81, 0.48)
+            DisenchantLines(tooltip, i)
         end,
     },
     {
@@ -195,6 +206,7 @@ local BOARDS = {
             tooltip:AddDoubleLine("Sold", tostring(i.units), 0.8, 0.8, 0.8, 1, 1, 1)
             tooltip:AddDoubleLine("Sales", Money(i.sales), 0.8, 0.8, 0.8, 1, 1, 1)
             tooltip:AddDoubleLine("Profit", Signed(i.profit), 0.8, 0.8, 0.8, addon:Color("loss"))
+            if i.disenchant then return DisenchantLines(tooltip, i) end
             addon:Explain(tooltip, "Check what it costs on its page before making more.", 0.6, 0.6, 0.6, true)
         end,
     },
@@ -299,6 +311,12 @@ local function CreateBoard(parent, def)
                 end
                 return
             end
+            -- The Disenchanting row: History > Disenchants
+            if self.item.disenchant then
+                GoldsmithDB.ui2.historyKind = "Opened"
+                addon:OpenHistory()
+                return
+            end
             addon:OpenItem(self.item.name, self.item.itemID)
         end)
         UI.SetTooltip(row, function(tooltip, self)
@@ -306,7 +324,7 @@ local function CreateBoard(parent, def)
             tooltip:AddLine(ItemText(self.item.name, self.item.itemID), 1, 1, 1)
             addon:AddItemDescription(tooltip, self.item.itemID)
             def.tooltip(tooltip, self.item)
-            addon:ClickHint(tooltip, "Click to open its page.")
+            addon:ClickHint(tooltip, self.item.disenchant and "Click for History > Disenchants." or "Click to open its page.")
             if def.key == "held" then addon:ClickHint(tooltip, "Right-click if you keep these for yourself.") end
         end)
         board.rows[i] = row

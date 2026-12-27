@@ -891,6 +891,7 @@ local function CraftTooltip(tooltip, item)
 
     tooltip:AddLine(" ")
     local box = addon:IsBox(item.itemID, item.recipe and item.recipe.outputItemID)
+    local ways = addon:CraftWays(itemID, info)
     if info.price then
         local stale = info.priceAge and info.priceAge >= STALE_PRICE_DAYS
         -- A box can't be listed: what's inside is what it's worth (user,
@@ -910,9 +911,11 @@ local function CraftTooltip(tooltip, item)
             Line(tooltip, "Usually", string.format("%s (%s now)", Money(usual), Percent(diff)), diff >= 0.25 and "warning" or nil)
             Why(tooltip, "From " .. usualFrom .. ". Well above usual, the profit may not last.")
         end
-        Line(tooltip, "Profit each", string.format("%s%s", Signed(info.profit),
-            info.margin and (" (" .. Roi(info.margin) .. " ROI)") or ""), addon:MoneyColor(info.profit))
-        Why(tooltip, "AH price after the 5% cut, minus the cost. ROI is that profit as a share of the cost: 100% doubles your gold.")
+        if #ways == 0 then
+            Line(tooltip, "Profit each", string.format("%s%s", Signed(info.profit),
+                info.margin and (" (" .. Roi(info.margin) .. " ROI)") or ""), addon:MoneyColor(info.profit))
+            Why(tooltip, "AH price after the 5% cut, minus the cost. ROI is that profit as a share of the cost: 100% doubles your gold.")
+        end
     elseif info.doubtPrice then
         Line(tooltip, "AH listing", Money(info.doubtPrice), "dim")
         Note(tooltip, addon:UnconfirmedPriceText(info) .. " Goldsmith Data covers materials and consumables, not gear or tools.", "warning")
@@ -920,6 +923,27 @@ local function CraftTooltip(tooltip, item)
         Note(tooltip, "No worth yet: open one and Goldsmith notes what's inside.")
     else
         Note(tooltip, addon:NoPriceText("No AH price yet. Scan the AH."))
+    end
+    -- Gear someone of yours disenchants: the answer in one line, what to do
+    -- with it and the profit that way; the other ways with Ctrl (user,
+    -- 2026-12-26: "am i selling ah, DE, or vendoring ... i just want the
+    -- final answer")
+    for _, w in ipairs(ways) do
+        if w.best then
+            Line(tooltip, w.label, string.format("%s%s", Signed(info.profit),
+                info.margin and (" (" .. Roi(info.margin) .. " ROI)") or ""), addon:MoneyColor(info.profit))
+        end
+    end
+    for _, w in ipairs(ways) do
+        if not w.best and info.cost then
+            local profit = w.each - info.cost
+            local r, g, b = addon:Color(addon:MoneyColor(profit))
+            addon:ExplainDouble(tooltip, "    " .. w.label, (w.average and "~" or "") .. Signed(profit) .. (w.plus and "+" or ""),
+                0.7, 0.7, 0.7, r, g, b)
+        end
+    end
+    if #ways > 0 then
+        Why(tooltip, "Profit each way: what it brings, minus the cost. The AH after its 5% cut; disenchanted, the average of what it gives.")
     end
     -- After the price, not under "How": next to "all silver" it read as
     -- part of the mix (user, 2026-10-16)
@@ -3464,12 +3488,12 @@ local function CreatePlanScreen(parent)
             screen.profit.value:SetTextColor(addon:Color(addon:MoneyColor(plan.profit)))
             screen.profit.note:SetText(plan.margin and (Roi(plan.margin) .. " ROI") or "")
             screen.profit.note:SetTextColor(addon:Color("muted"))
-        elseif plan.price then
-            screen.sells.value:SetText((plan.unconfirmed and UNCONFIRMED_ICON or "") .. Money(plan.revenue))
+        elseif plan.price or plan.exit then
+            screen.sells.value:SetText((plan.unconfirmed and not plan.exit and UNCONFIRMED_ICON or "") .. Money(plan.revenue))
             screen.sells.value:SetTextColor(addon:Color("text"))
             local age = addon:PriceAgeText((tierInfo and tierInfo.itemID) or recipe.outputItemID)
-            screen.sells.note:SetText(string.format("%s each after AH cut%s",
-                Money(plan.price * (1 - AH_CUT)), age and (" · " .. age) or ""))
+            screen.sells.note:SetText(plan.exit and addon:CraftExitText(plan.exit, plan.price)
+                or string.format("%s each after AH cut%s", Money(plan.price * (1 - AH_CUT)), age and (" · " .. age) or ""))
             screen.profit.value:SetText(Signed(plan.profit))
             screen.profit.value:SetTextColor(addon:Color(addon:MoneyColor(plan.profit)))
             screen.profit.note:SetText(plan.margin and (Roi(plan.margin) .. " ROI") or "")

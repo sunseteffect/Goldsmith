@@ -621,6 +621,29 @@ local function TryAction(crafts, prof)
     }
 end
 
+-- Gear to disenchant (Forever, DisenchantPanel.lua): only once the pile is
+-- worth placing an Arcane Salvager for, so it isn't here for every green
+-- (user, 2026-12-27)
+local function DisenchantAction()
+    local pile, profit, lines = addon:DisenchantTodo()
+    if not pile then return nil end
+    local where = {}
+    if pile.inBags > 0 then table.insert(where, pile.inBags .. " in your bags") end
+    if pile.inBank > 0 then table.insert(where, pile.inBank .. " in your bank") end
+    if pile.inMail > 0 then table.insert(where, pile.inMail .. " in your mail") end
+    return {
+        title = string.format("Disenchant %d item%s, ~%s", pile.count, pile.count == 1 and "" or "s", Money(pile.value)),
+        detail = table.concat(where, ", ") .. (pile.costed > 0
+            and "  ·  " .. addon:Colorize(Signed(profit), addon:MoneyColor(profit)) .. " after what you paid" or ""),
+        tooltip = function(tooltip)
+            lines(tooltip, pile)
+            tooltip:AddLine("Enough to place an Arcane Salvager for.", 0.6, 0.6, 0.6, true)
+            addon:ClickHint(tooltip, "Click for the Disenchant button.")
+        end,
+        onClick = function() addon:OpenDisenchant() end,
+    }
+end
+
 -- Milling, prospecting and other salvage that's clearly worth it (see
 -- GetBestSalvage in Milling.lua): profit per salvage, best ROI first
 local function SalvageAction(prof)
@@ -1548,12 +1571,14 @@ local function Refresh(view, state)
         addon:MarkSuggested(items)
     end
     view.followed:Update(inSetup)
-    -- Order: concentration, cooldowns, best crafts, sell now, salvage,
+    -- Order: concentration, cooldowns, best crafts, sell now, disenchant, salvage,
     -- cheap materials; the last ones are left out when they don't fit.
     -- Sell now before salvage: a price over break-even may not last a day
     -- (Light's Potential, user 2026-10-27)
     local sellAction = SellAction()
     if sellAction then table.insert(list, sellAction) end
+    local disenchantAction = addon.isForever and DisenchantAction()
+    if disenchantAction then table.insert(list, disenchantAction) end
     local salvageAction = SalvageAction(prof)
     if salvageAction then table.insert(list, salvageAction) end
     local dealsAction = DealsAction(prof)

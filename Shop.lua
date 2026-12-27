@@ -608,6 +608,8 @@ local function RecordSend(recipient, via)
     if #items == 0 then items = sendSnapshot end
     LogSend(recipient, key, items, via)
     if not key then return end
+    -- Greens and blues on the way to your enchanter (DisenchantPanel.lua)
+    addon:DisenchantMailed(key, items)
     GoldsmithDB.inMail = GoldsmithDB.inMail or {}
     GoldsmithDB.inMail[key] = GoldsmithDB.inMail[key] or {}
     local book = GoldsmithDB.inMail[key]

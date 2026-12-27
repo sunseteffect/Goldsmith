@@ -111,6 +111,8 @@ function addon:SetSetting(key, value)
     GoldsmithDB.settings = GoldsmithDB.settings or {}
     GoldsmithDB.settings[key] = value
     if (key == "flipMin" or key == "disenchantReturn" or key == "disenchantEach" or key == "salvager") and addon.RefreshFlips then addon:RefreshFlips() end
+    -- Crafts are priced at their disenchant value (DisenchantCraft.lua)
+    if (key == "salvager" or key == "disenchantEverywhere") and addon.DataChanged then addon:DataChanged() end
     if addon.Refresh then addon.Refresh() end
 end
 

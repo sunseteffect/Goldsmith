@@ -351,6 +351,42 @@ local function CraftRows(s)
             Pair(t, "Items made", Count(s.mostCrafted.made))
         end })
     end
+    -- Your disenchants (Disenchant.lua's log): what they made so far
+    local all = addon.isForever and addon:DisenchantResults(0)
+    if all and all.count > 0 then
+        local function Block(t, title, r)
+            if r.count == 0 then return end
+            t:AddLine(" ")
+            t:AddLine(title, 1, 0.82, 0)
+            Pair(t, "Disenchanted", Count(r.count))
+            if r.costed > 0 then
+                local made = r.costedWorth - r.cost
+                Pair(t, string.format("Bought or crafted (%s)", Count(r.costed)), Money(r.cost))
+                Pair(t, "Their materials", Money(r.costedWorth))
+                Pair(t, "Made", addon:Colorize(Signed(made)
+                    .. (r.cost > 0 and string.format(" (%.0f%%)", made / r.cost * 100) or ""), addon:MoneyColor(made)))
+            end
+            if r.count > r.costed then
+                Pair(t, string.format("Looted (%s)", Count(r.count - r.costed)), "~" .. Money(r.worth - r.costedWorth))
+            end
+        end
+        local made = all.costedWorth - all.cost
+        table.insert(rows, { "Disenchanting", all.costed > 0 and Count(all.count) .. ", " .. Signed(made)
+            or Count(all.count) .. ", ~" .. Money(all.worth), all.costed > 0 and addon:MoneyColor(made) or "gold",
+            tooltip = function(t)
+                White(t, "Disenchanting")
+                Block(t, "Today", addon:DisenchantResults(addon:DateRangeStart("today") or 0))
+                Block(t, "Last 7 days", addon:DisenchantResults(time() - 7 * 86400))
+                Block(t, "All of it", all)
+                t:AddLine(" ")
+                Grey(t, "Materials at what they sell for today, after the AH cut.")
+                addon:ClickHint(t, "Click for History > Disenchants.")
+            end,
+            onClick = function()
+                GoldsmithDB.ui2.historyKind = "Opened"
+                addon:OpenHistory()
+            end })
+    end
     if s.busiestProfession then
         table.insert(rows, { "Busiest profession",
             addon:ProfessionIconText(s.busiestProfession.name) .. s.busiestProfession.name, "text", tooltip = function(t)
