@@ -318,6 +318,32 @@ local function RemindSalvager()
     if UIErrorsFrame then UIErrorsFrame:AddMessage(text, 1, 0.82, 0) end
 end
 
+-- Said once when the pile first gets worth one, as you loot, bank or get
+-- mail, so you know before you start. Again only after it drops below what
+-- one costs (you used one), so prices moving near the line don't repeat it.
+-- Saved per character. Many bag changes at once: looked at once.
+local crossPending = false
+local function SalvagerCrossed()
+    crossPending = false
+    local key = addon:CharKey()
+    if not (key and addon.ledger and addon:Setting("salvager")) or not KnowsDisenchant() or addon:AtSalvager() then return end
+    local p, db = addon:DisenchantPile(), addon:DisenchantDB()
+    db.salvagerSaid = db.salvagerSaid or {}
+    if p.worthSalvager then
+        if db.salvagerSaid[key] then return end
+        db.salvagerSaid[key] = true
+        addon:Notify("info", "%s to disenchant: enough for an Arcane Salvager (+%s, one costs %s). /gsm disenchant",
+            Items(p.count), Money(p.extra), Money(p.salvagerCost))
+    elseif p.count == 0 or p.extra < (p.salvagerCost or 0) then
+        db.salvagerSaid[key] = nil
+    end
+end
+local function CheckSalvager()
+    if crossPending then return end
+    crossPending = true
+    C_Timer.After(2, SalvagerCrossed)
+end
+
 ---------------------------------------------------------------------------
 -- The panel
 ---------------------------------------------------------------------------
@@ -574,6 +600,7 @@ events:SetScript("OnEvent", function(_, event, _, a2, spellID)
         hadSalvager = addon:AtSalvager()
     elseif event == "BAG_UPDATE_DELAYED" or event == "PLAYERBANKSLOTS_CHANGED" then
         if bankOpen then SaveSoon() end
+        CheckSalvager()
         RefreshPanel()
     elseif event == "BANKFRAME_OPENED" then
         bankOpen = true
@@ -588,6 +615,7 @@ events:SetScript("OnEvent", function(_, event, _, a2, spellID)
         SaveSoon()
     elseif event == "MAIL_INBOX_UPDATE" then
         if mailOpen then SaveSoon() end
+        CheckSalvager()
     elseif event == "MAIL_CLOSED" then
         if savePending then Save() end
         mailOpen = false

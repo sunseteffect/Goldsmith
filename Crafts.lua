@@ -472,7 +472,8 @@ local function FillCraftRow(row, item)
         whoText = "to learn on " .. CharName(item.charKey)
         -- Where, when a trainer or vendor you opened has it
         local where = addon:GetRecipeSources(item.recipe)[1]
-        if where then whoText = whoText .. " · " .. where.kind .. " in " .. where.zone end
+        local place = where and (where.kind .. " in " .. where.zone) or addon:RecipeSourceShort(item.recipe)
+        if place then whoText = whoText .. " · " .. place end
     elseif item.twin then
         -- Made both ways: say which this is
         local how = info.description
@@ -759,7 +760,10 @@ local function WhereToLearn(tooltip, recipe)
             Line(tooltip, string.format("    %s: %s, %s", e.kind == "trainer" and "Trainer" or "Vendor", e.npc, e.zone),
                 e.cost and e.cost > 0 and Money(e.cost) or "", "text")
         end
-    elseif addon:TrainerSkill(recipe) then
+    end
+    -- And the places you haven't seen (RecipeSources.lua)
+    if addon:RecipeWhereToLearn(tooltip, recipe, #sources > 0) or #sources > 0 then return end
+    if addon:TrainerSkill(recipe) then
         Note(tooltip, "From a trainer. Open it again and Goldsmith saves which one.")
     else
         Note(tooltip, "Not seen at a trainer or vendor you've opened. It may be a drop, a quest, or a trainer or vendor you haven't opened yet.")
@@ -800,6 +804,7 @@ local function EnchantTooltip(tooltip, item)
     end
     tooltip:AddLine(" ")
     Note(tooltip, "Enchants can't go on the AH. In trade, charge at least the cost.")
+    addon:AddSkillUpLines(tooltip, item)
     tooltip:AddLine(" ")
     Why(tooltip, item.unlearned and "Once learned, open the profession and it moves to your crafts."
         or "Enchant from the game's profession window: it goes on an item you pick.")
@@ -1041,10 +1046,15 @@ local function CraftTooltip(tooltip, item)
         tooltip:AddLine(" ")
         Note(tooltip, "Not recommended: " .. item.whyNot, "warning")
     end
+    -- At the bottom (user, 2026-12-26)
+    addon:AddSkillUpLines(tooltip, item)
     tooltip:AddLine(" ")
     if item.unlearned then
         Why(tooltip, "Once learned, open the profession and it moves to your crafts.")
         addon:ClickHint(tooltip, "Click for the item's page")
+        if addon:CanPinRecipe(recipe) then
+            addon:RightClickHint(tooltip, "Right-click to pin where to learn it on your map")
+        end
         return
     end
     addon:ClickHint(tooltip, "Click to plan: materials, quantity, shopping list")
@@ -4535,6 +4545,7 @@ local function Create(parent)
                 return
             end
             if item.unlearned then
+                if button == "RightButton" and addon:PinRecipe(item.recipe) then return end
                 addon:OpenItem(item.recipe.outputName, item.itemID)
             elseif item.salvage then
                 -- Click for the mill planner; right-click to queue a

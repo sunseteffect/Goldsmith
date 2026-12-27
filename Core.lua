@@ -51,6 +51,13 @@ end
 -- Snapshot gold now so the actual cost can be taken from the change in money.
 -- Every commodity purchase is recorded so average costs are available for any
 -- reagent; items not in a tracked list are saved as Unassigned.
+-- Bought at the neutral AH (Booty Bay): kept with the purchase, so what
+-- buying there and selling at home makes can be told (user, 2026-12-27:
+-- "how much gold did i make from doing that")
+local function BoughtWhere()
+    return addon.AtNeutralAH and addon:AtNeutralAH() and { neutral = true } or nil
+end
+
 local function OnConfirmCommoditiesPurchase(itemID, quantity)
     -- The last purchase, still waiting for its gold to settle: recorded now,
     -- or this one replaces it and it's never saved (Bazaar Bites and Blood
@@ -95,7 +102,7 @@ function addon:RecordPurchase()
     if spent <= 0 then return end
 
     local prof = addon:GetProfessionForItemName(p.name) or "Unassigned"
-    addon.ledger:addCost(prof, p.name, p.quantity, spent, "PURCHASE", p.itemID)
+    addon.ledger:addCost(prof, p.name, p.quantity, spent, "PURCHASE", p.itemID, BoughtWhere())
     -- Bought with Buy next: how far from the plan, in all (user, 2026-10-19:
     -- "show the variance in price we paid vs the plan. keep it short"; the
     -- difference reads quicker than the plan's price each)
@@ -998,7 +1005,7 @@ end
 -- this one's. Gold leaving after "went through" is that buy's own.
 local function AddItemBuy(b)
     local prof = addon:GetProfessionForItemName(b.name) or "Unassigned"
-    local entry = addon.ledger:addCost(prof, b.name, b.quantity, b.spent, "PURCHASE", b.itemID)
+    local entry = addon.ledger:addCost(prof, b.name, b.quantity, b.spent, "PURCHASE", b.itemID, BoughtWhere())
     -- It waits in this character's mail, to disenchant (DisenchantPanel.lua)
     if b.itemID then addon:DisenchantMailed(addon:CharKey(), { { b.itemID, b.quantity or 1 } }) end
     if b.quantity > 1 then

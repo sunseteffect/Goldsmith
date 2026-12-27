@@ -49,6 +49,7 @@ function addon:DisenchantDB()
         local s = GoldsmithDB.settings
         if s.salvager == nil then s.salvager = lab.salvager end
         for id in pairs(lab.deKeep or {}) do addon:SetKept(id, C_Item.GetItemNameByID(id) or ("item " .. id), true) end
+        db.salvagerSaid = db.salvagerSaid or lab.salvagerSaid
         if lab.deHeld then
             db.held = db.held or {}
             for key, rec in pairs(lab.deHeld) do

@@ -398,6 +398,10 @@ local CHEAP_COLUMNS = {
     { key = "use", label = "You use", width = 60, justify = "RIGHT" },
     -- How many are up at about this price: 3 or 300 (starts hidden)
     { key = "listed", label = "Listed", width = 56, justify = "RIGHT", hidden = true },
+    -- How fast it sells, as on search and In stock (start hidden; user,
+    -- 2026-12-04)
+    { key = "demand", label = "Sold/day", width = 70, justify = "RIGHT", hidden = true },
+    { key = "saleRate", label = "Sale rate", width = 64, justify = "RIGHT", tsm = true, hidden = true },
     -- Its last 30 days as a small line, to tell a dip from a slide at a
     -- glance (user, 2026-10-23)
     { key = "trend", label = "Trend", width = 64, gap = 10, make = function(row) return UI.Sparkline(row) end },
@@ -510,6 +514,30 @@ local function SellAll(item)
     if cost and price then return (price * 0.95 - cost) * item.count, cost end
 end
 
+-- Sold per day and sale rate for list rows, looked up once per refresh
+-- so sorting by them doesn't ask TSM again for every comparison
+local function AddSales(items)
+    for _, item in ipairs(items) do
+        if item.demand == nil then item.demand = addon:GetDemand(item.itemID, item.name) end
+        item.saleRate = addon:GetSaleRate(item.itemID)
+    end
+end
+
+local function FillSalesCells(c, item)
+    if not item.demand and addon:IsBox(item.itemID) then
+        c.demand:SetText(addon.OPENS_TEXT)
+        c.demand:SetTextColor(addon:Color("text"))
+    else
+        c.demand:SetText(addon:FormatDemand(item.demand))
+        c.demand:SetTextColor(addon:Color(addon:DemandColor(item.demand, item.itemID)))
+    end
+    -- Not there without TSM (see AvailableColumns)
+    if c.saleRate then
+        c.saleRate:SetText(addon:FormatSaleRate(item.saleRate))
+        c.saleRate:SetTextColor(addon:Color(addon:SaleRateColor(item.saleRate)))
+    end
+end
+
 local function FillCheapRow(row, item)
     local c = row.cells
     c.item:SetText(ItemText(item.name, item.itemID))
@@ -537,6 +565,7 @@ local function FillCheapRow(row, item)
     local text, color = UsedInText(item)
     c.usedIn:SetText(text)
     c.usedIn:SetTextColor(addon:Color(color))
+    FillSalesCells(c, item)
 end
 
 local CHEAP_RECIPES_SHOWN = 8
@@ -661,30 +690,6 @@ local function CheapMenu(item)
     end)
 end
 
--- Sold per day and sale rate for list rows, looked up once per refresh
--- so sorting by them doesn't ask TSM again for every comparison
-local function AddSales(items)
-    for _, item in ipairs(items) do
-        if item.demand == nil then item.demand = addon:GetDemand(item.itemID, item.name) end
-        item.saleRate = addon:GetSaleRate(item.itemID)
-    end
-end
-
-local function FillSalesCells(c, item)
-    if not item.demand and addon:IsBox(item.itemID) then
-        c.demand:SetText(addon.OPENS_TEXT)
-        c.demand:SetTextColor(addon:Color("text"))
-    else
-        c.demand:SetText(addon:FormatDemand(item.demand))
-        c.demand:SetTextColor(addon:Color(addon:DemandColor(item.demand, item.itemID)))
-    end
-    -- Not there without TSM (see AvailableColumns)
-    if c.saleRate then
-        c.saleRate:SetText(addon:FormatSaleRate(item.saleRate))
-        c.saleRate:SetTextColor(addon:Color(addon:SaleRateColor(item.saleRate)))
-    end
-end
-
 -- Sorting, as on the Crafts tab: clicking a header sorts by it, clicking
 -- again reverses. Each column starts the most useful way round; rows with no
 -- value go last. In stock starts most valuable first; search results
@@ -724,6 +729,8 @@ local SORTS = {
         buy      = { firstDescending = true,  value = function(i) return i.buy end },
         listed   = { firstDescending = true,  value = function(i) return (addon:GetListedCount(i.itemID)) end },
         trend    = { firstDescending = false, value = function(i) return i.move end },
+        demand   = { firstDescending = true,  value = function(i) return i.demand end },
+        saleRate = { firstDescending = true,  value = function(i) return i.saleRate end },
         usedIn   = { firstDescending = true,  value = function(i) return #i.recipes > 0 and i.profitable or nil end },
     },
 }
@@ -1859,12 +1866,13 @@ local function Refresh(v, state)
             if needle == "" or item.name:lower():find(needle, 1, true) then table.insert(items, item) end
         end
         v.listMode = "cheap"
+        AddSales(items)
         SortItems(items, "cheap")
         local sort = GetSort("cheap")
         v.list:SetSort(sort.key, sort.descending)
         v.list:SetEmptyText(search ~= "" and "No cheap material matches."
             or string.format("No materials are %d%% or more below their usual price right now.", addon:Setting("dealPercent")))
-        v.list:SetColumnsAndItems(CHEAP_COLUMNS, items)
+        v.list:SetColumnsAndItems(addon:AvailableColumns(CHEAP_COLUMNS), items)
         v.footer:SetText(string.format("%s %d%%+ below usual. Usual = median price over the last 7 days.",
             Plural(#items, "material"), addon:Setting("dealPercent")))
         v.note:SetText(state.profession ~= "All" and ("Only " .. state.profession) or "")

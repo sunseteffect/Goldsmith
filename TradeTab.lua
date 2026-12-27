@@ -333,6 +333,7 @@ local function RowTooltip(tooltip, item)
         local hand = addon:CrateHandIn()
         Line(tooltip, "Hand in", addon:HandInText(hand))
         if item.have > 0 then Line(tooltip, "In your bags", tostring(item.have)) end
+        addon:ShiftClickHint(tooltip, "Shift-click to search the AH for it")
         return
     end
     tooltip:AddLine("Craftsman's Writ: " .. item.name, 1, 1, 1)
@@ -350,6 +351,30 @@ local function RowTooltip(tooltip, item)
     end
     if item.have > 0 then Line(tooltip, "Writs in your bags", tostring(item.have)) end
     if item.haveItem and item.haveItem > 0 then Line(tooltip, "Item in your bags", tostring(item.haveItem)) end
+    addon:ShiftClickHint(tooltip, item.have > 0 and "Shift-click to search the AH for the item, again for the writ"
+        or "Shift-click to search the AH for the writ, again for the item")
+end
+
+-- Shift-click a row: search the AH for it (or link it in the chat you're
+-- typing in), like shift-clicking an item in your bags (user, 2026-11-27:
+-- "shift click a line in the writs tab to paste into the AH"). A writ row
+-- searches the writ first, then its item on a second shift-click of the
+-- same row; the item first when the writ is already in your bags.
+local lastShift = { name = nil, at = 0, what = nil }
+local SHIFT_AGAIN = 60
+local function ShiftClickRow(item)
+    if item.kind == "crate" then
+        return addon:ShiftClickItem(item.crateID, "Waylaid Crate: " .. item.name)
+    end
+    local writ = { item.writID, "Craftsman's Writ: " .. item.name, "writ" }
+    local thing = { item.itemID, item.name, "item" }
+    local first, second = writ, thing
+    if item.have > 0 then first, second = thing, writ end
+    local again = lastShift.name == item.name and time() - lastShift.at < SHIFT_AGAIN
+    local pick = (again and lastShift.what == first[3]) and second or first
+    if not addon:ShiftClickItem(pick[1], pick[2]) then return false end
+    lastShift.name, lastShift.at, lastShift.what = item.name, time(), pick[3]
+    return true
 end
 
 local function Create(parent)
@@ -401,6 +426,7 @@ local function Create(parent)
         tooltip = RowTooltip,
         onClick = function(item)
             if item.header then return end
+            if IsShiftKeyDown() and ShiftClickRow(item) then return end
             if item.kind == "crate" then
                 if item.crateID then addon:OpenItem("Waylaid Crate: " .. item.name, item.crateID) end
             elseif item.itemID then

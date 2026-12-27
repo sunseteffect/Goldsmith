@@ -60,6 +60,19 @@ bench.Equal("one paid for", pile.costed, 1)
 bench.Equal("paid 5s", pile.paid, 500)
 bench.Equal("four in the mail, no ore", pile.inMail, 4)
 bench.Check("six gain 16s: worth a 6s Salvager", pile.worthSalvager)
+-- Said in chat once when it first gets there, not at every bag change
+local said, notify = 0, addon.Notify
+addon.Notify = function(self, kind, text, ...)
+    if text:find("enough for an Arcane Salvager", 1, true) then said = said + 1 end
+    return notify(self, kind, text, ...)
+end
+bench.Fire("BAG_UPDATE_DELAYED") bench.Advance(3)
+bench.Equal("chat: quiet if you don't use Salvagers", said, 0)
+GoldsmithDB.settings.salvager = true
+for _ = 1, 3 do bench.Fire("BAG_UPDATE_DELAYED") bench.Advance(3) end
+bench.Equal("chat: said once", said, 1)
+GoldsmithDB.settings.salvager = nil
+addon.Notify = notify
 local todo, profit = addon:DisenchantTodo()
 bench.Check("Overview has it", todo ~= nil)
 bench.Near("profit on the bought one", profit, 985 - 500, 1)

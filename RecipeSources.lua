@@ -1,0 +1,646 @@
+local addon = _G.Goldsmith or {}
+
+-- Where to learn a recipe, and when a craft turns yellow, green and grey
+-- (Forever)
+--
+-- Forever's game doesn't say where a recipe comes from, and Not learned
+-- yet's skill numbers were guesses (the level it turns grey, less 60). A
+-- separate addon, Goldsmith Recipes, has the vanilla numbers and every
+-- trainer, vendor, drop and quest (user, 2026-11-25: "I am a fan for a
+-- system that doesn't require you to search the internet for the answer").
+-- It's apart because its data is GPL, from the VMaNGOS database: none of it
+-- goes in this addon. Without it, only what you've seen in game shows.
+-- What you've seen comes first either way: Forever isn't pure vanilla.
+--
+-- GoldsmithRecipeData = { recipes = { [recipeID] = { skill, trainers = { {
+-- npcID, cost } }, items = { itemID } } }, items, npcs, quests, colors = {
+-- [recipeID] = { yellow, grey } } }
+
+local EMPTY = { recipes = {}, items = {}, npcs = {}, quests = {} }
+local function Data() return addon.isForever and GoldsmithRecipeData or EMPTY end
+local Money = function(c) return addon:FormatMoney(c or 0) end
+
+-- Places
+--
+-- The data says where an NPC stands as map (0 Eastern Kingdoms, 1
+-- Kalimdor) and world x/y, from the vanilla database. The game turns that
+-- into a zone and map coordinates (C_Map), in the player's language. Which
+-- order the game wants the two numbers in is checked once against where
+-- the player stands (the order has tripped up addons before); until then,
+-- the order that lands on a zone is used.
+local placeCache = {}
+local order -- true: (x, y) as stored; false: swapped; nil: not known yet
+
+local CONTINENT_NAME = { [0] = "Eastern Kingdoms", [1] = "Kalimdor" }
+
+local function MapPos(map, a, b, uiMapID)
+    if not (C_Map and C_Map.GetMapPosFromWorldPos and CreateVector2D) then return nil end
+    local ok, mapID, pos = pcall(C_Map.GetMapPosFromWorldPos, map, CreateVector2D(a, b), uiMapID)
+    if ok and mapID and pos then
+        local x, y = pos:GetXY()
+        if x and y and x >= 0 and x <= 1 and y >= 0 and y <= 1 then return mapID, x, y end
+    end
+end
+
+local function LearnOrder()
+    if order ~= nil or not (UnitPosition and C_Map and C_Map.GetBestMapForUnit) then return end
+    local a, b, _, instance = UnitPosition("player")
+    local here = C_Map.GetBestMapForUnit("player")
+    local pos = here and C_Map.GetPlayerMapPosition and C_Map.GetPlayerMapPosition(here, "player")
+    if not (a and pos) then return end
+    local px, py = pos:GetXY()
+    for _, try in ipairs({ true, false }) do
+        local m, x, y = MapPos(instance, try and a or b, try and b or a, here)
+        if m and math.abs(x - px) < 0.02 and math.abs(y - py) < 0.02 then
+            order = try
+            return
+        end
+    end
+end
+
+-- The zone (map info) a continent position is in
+local function ZoneAt(continentMapID, x, y)
+    if not (C_Map.GetMapInfoAtPosition and continentMapID) then return nil end
+    local ok, info = pcall(C_Map.GetMapInfoAtPosition, continentMapID, x, y)
+    if ok and info and info.mapID ~= continentMapID then return info end
+end
+
+-- { zone = "Stranglethorn Vale", mapID, x, y (0-1 in the zone) } for a
+-- spot in the data, or { zone = continent name } when the game can't say
+local function PlaceAt(map, wx, wy)
+    local key = map .. ":" .. wx .. ":" .. wy
+    if placeCache[key] then return placeCache[key] end
+    LearnOrder()
+    local place
+    local tries = order == nil and { true, false } or { order }
+    for _, try in ipairs(tries) do
+        local a, b = try and wx or wy, try and wy or wx
+        local continent, cx, cy = MapPos(map, a, b)
+        local zone = continent and ZoneAt(continent, cx, cy)
+        if zone then
+            local m, x, y = MapPos(map, a, b, zone.mapID)
+            place = { zone = zone.name, mapID = m or zone.mapID, x = x, y = y }
+            break
+        end
+    end
+    place = place or { zone = CONTINENT_NAME[map] or "an instance" }
+    if order ~= nil or place.mapID then placeCache[key] = place end
+    return place
+end
+
+-- "Stranglethorn Vale 28, 77"
+local function PlaceText(place)
+    if not place then return "" end
+    if place.x then return string.format("%s %d, %d", place.zone, math.floor(place.x * 100 + 0.5), math.floor(place.y * 100 + 0.5)) end
+    return place.zone
+end
+
+-- How far a spot is from you (yards), or nil when it's on another continent
+local function YardsTo(map, wx, wy)
+    if not UnitPosition then return nil end
+    local a, b, _, instance = UnitPosition("player")
+    if not a or instance ~= map then return nil end
+    -- Stored x/y and the game's first two numbers are the same axes in
+    -- either order for a distance
+    return math.sqrt((a - wx) ^ 2 + (b - wy) ^ 2)
+end
+
+-- Your faction as the data writes it ("A" or "H")
+local function Side()
+    local f = UnitFactionGroup and UnitFactionGroup("player")
+    return f == "Alliance" and "A" or (f == "Horde" and "H") or nil
+end
+
+local function Info(recipe)
+    return recipe and recipe.recipeID and Data().recipes[recipe.recipeID]
+end
+
+-- The exact skill: a trainer's number, else the recipe item's
+local function ExactSkill(recipe)
+    local r = Info(recipe)
+    if not r then return nil end
+    if r.skill and r.skill > 0 then return r.skill end
+    local best
+    for _, itemID in ipairs(r.items or {}) do
+        local it = Data().items[itemID]
+        if it and it.rank and it.rank > 0 then best = best and math.min(best, it.rank) or it.rank end
+    end
+    return best
+end
+
+-- Not learned yet's number: a trainer you opened, else the database, else
+-- the old guess
+local baseSkillNeeded = addon.SkillNeeded
+function addon:SkillNeeded(item)
+    local text, needed, exact = baseSkillNeeded(self, item)
+    if exact or not (item.unlearned and item.recipe) then return text, needed, exact end
+    local skill = ExactSkill(item.recipe)
+    if skill then return tostring(skill), skill, true end
+    return text, needed, exact
+end
+
+-- Every place a recipe comes from, for your side: { kind, npc (data),
+-- npcID, cost, limited, chance, levels, quest }. Trainers and vendors
+-- nearest first; the other side's are left out.
+local function Friendly(npc)
+    local side = npc and npc[8]
+    return not side or side == Side()
+end
+
+local function Distance(npc)
+    return npc and YardsTo(npc[5], npc[6], npc[7]) or math.huge
+end
+
+local function Sources(recipe)
+    local r = Info(recipe)
+    if not r then return nil end
+    local list = {}
+    local trainers = {}
+    for _, t in ipairs(r.trainers or {}) do
+        local npc = Data().npcs[t[1]]
+        if npc and Friendly(npc) then table.insert(trainers, { kind = "trainer", npc = npc, npcID = t[1], cost = t[2] }) end
+    end
+    table.sort(trainers, function(a, b) return Distance(a.npc) < Distance(b.npc) end)
+    for i, t in ipairs(trainers) do
+        t.more = i == 1 and (#trainers - 1) or nil
+        table.insert(list, t)
+    end
+    for _, itemID in ipairs(r.items or {}) do
+        local it = Data().items[itemID]
+        if it then
+            local vendors = {}
+            for _, v in ipairs(it.vendors or {}) do
+                local npc = Data().npcs[v[1]]
+                if npc and Friendly(npc) then
+                    table.insert(vendors, { kind = "vendor", npc = npc, npcID = v[1], cost = it.price, limited = v[2], item = it })
+                end
+            end
+            table.sort(vendors, function(a, b) return Distance(a.npc) < Distance(b.npc) end)
+            for _, v in ipairs(vendors) do table.insert(list, v) end
+            for _, q in ipairs(it.quests or {}) do
+                local quest = Data().quests[q]
+                if quest then
+                    local giver = quest[4] and Data().npcs[quest[4]]
+                    if not giver or Friendly(giver) then
+                        table.insert(list, { kind = "quest", quest = quest, npc = giver, npcID = quest[4], item = it })
+                    end
+                end
+            end
+            for _, d in ipairs(it.drops or {}) do
+                local npc = Data().npcs[d[1]]
+                if npc then table.insert(list, { kind = "drop", npc = npc, npcID = d[1], chance = d[2], item = it }) end
+            end
+            if it.world then table.insert(list, { kind = "world", levels = it.world, item = it }) end
+        end
+    end
+    return list, r
+end
+
+local function Place(npc)
+    return npc and PlaceAt(npc[5], npc[6], npc[7])
+end
+
+-- "Krunn, Orgrimmar 73, 45"
+local function NpcText(npc)
+    if not npc then return "?" end
+    return npc[1] .. ", " .. PlaceText(Place(npc))
+end
+
+local function Chance(c)
+    if not c then return "" end
+    if c >= 1 then return string.format("%d%%", math.floor(c + 0.5)) end
+    return string.format("%.1f%%", c)
+end
+
+local LINES = 4
+
+-- Lines for the Crafts hover. Returns true when it said something, so
+-- Crafts' own "not seen anywhere" note is left out.
+function addon:RecipeWhereToLearn(tooltip, recipe, seenInGame)
+    local list = Sources(recipe)
+    if not list then
+        if Data() ~= EMPTY and recipe and recipe.recipeID and recipe.recipeID > 100000 then
+            if not seenInGame then tooltip:AddLine("Where to learn it", 1, 1, 1) end
+            tooltip:AddLine("New in WoW Forever: not in the vanilla database.", 0.6, 0.6, 0.6, true)
+            return true
+        end
+        return false
+    end
+    if #list == 0 then
+        if not seenInGame then tooltip:AddLine("Where to learn it", 1, 1, 1) end
+        tooltip:AddLine("Only the other faction can get it.", 1, 0.6, 0.2, true)
+        return true
+    end
+    tooltip:AddLine(seenInGame and "Also, from the vanilla database" or "Where to learn it", 1, 1, 1)
+    local function Pair(left, right, rr, rg, rb)
+        tooltip:AddDoubleLine("    " .. left, right or "", 0.8, 0.8, 0.8, rr or 1, rg or 1, rb or 1)
+    end
+    local shown = 0
+    for _, s in ipairs(list) do
+        if shown >= LINES then break end
+        shown = shown + 1
+        if s.kind == "trainer" then
+            Pair("Trainer: " .. NpcText(s.npc), s.cost and s.cost > 0 and Money(s.cost) or "free")
+        elseif s.kind == "vendor" then
+            Pair("Vendor: " .. NpcText(s.npc), Money(s.cost) .. (s.limited and " · limited" or ""))
+        elseif s.kind == "quest" then
+            Pair("Quest: " .. s.quest[1] .. (s.npc and (", from " .. NpcText(s.npc)) or ""), "level " .. (s.quest[2] or "?"))
+        elseif s.kind == "drop" then
+            Pair("Drop: " .. NpcText(s.npc), Chance(s.chance))
+        elseif s.kind == "world" then
+            Pair(string.format("World drop, from mobs level %d-%d", s.levels[1], s.levels[2]), "rare", 0.6, 0.6, 0.6)
+        end
+    end
+    local trainer = list[1].kind == "trainer" and list[1]
+    if trainer and trainer.more and trainer.more > 0 then
+        tooltip:AddLine(string.format("    and %d more trainers", trainer.more), 0.6, 0.6, 0.6)
+    elseif #list > shown then
+        tooltip:AddLine(string.format("    and %d more", #list - shown), 0.6, 0.6, 0.6)
+    end
+    local item = list[1].item
+    if item and item.faction and item.faction ~= Side() then
+        tooltip:AddLine(item.faction == "A" and "Only the Alliance can learn it." or "Only the Horde can learn it.", 1, 0.6, 0.2, true)
+    end
+    tooltip:AddLine("From the vanilla database; Forever may differ.", 0.5, 0.5, 0.5, true)
+    return true
+end
+
+-- After the row's name: "trainer in Orgrimmar", "vendor in Tanaris",
+-- "world drop", "drop: Moam", "quest"
+function addon:RecipeSourceShort(recipe)
+    local list = Sources(recipe)
+    local s = list and list[1]
+    if not s then return nil end
+    if s.kind == "trainer" or s.kind == "vendor" then
+        local place = Place(s.npc)
+        return s.kind .. " in " .. (place and place.zone or "?")
+    elseif s.kind == "drop" then
+        return "drop: " .. s.npc[1]
+    elseif s.kind == "world" then
+        return "world drop"
+    elseif s.kind == "quest" then
+        return "quest"
+    end
+end
+
+-- The place to pin: the first source with an NPC on the map
+local function PinTarget(recipe)
+    local list = Sources(recipe)
+    for _, s in ipairs(list or {}) do
+        if s.npc then
+            local place = Place(s.npc)
+            if place and place.mapID and place.x then return s, place end
+        end
+    end
+end
+
+function addon:CanPinRecipe(recipe)
+    return PinTarget(recipe) ~= nil
+end
+
+function addon:PinRecipe(recipe)
+    local s, place = PinTarget(recipe)
+    if not s then return false end
+    return addon:SetVendorWaypoint({ mapID = place.mapID, x = place.x, y = place.y, zone = place.zone, name = s.npc[1] })
+end
+
+-- A recipe item's hover (Plans: Heavy Mithril Helm): what crafting it pays
+-- today (user, 2026-11-28, browsing Recipes at the AH: "when i hover a
+-- recipe can it also show the profit to craft now?"). The database says
+-- which recipe an item teaches (Goldsmith Recipes); the materials come from your profession
+-- window (GoldsmithDB.recipes, or .unlearned), so a recipe never seen
+-- there shows nothing. Costed as the crafted item's own hover is, with
+-- the stats of who'd make it: whoever knows it, else you if you can learn
+-- it, else a character who can.
+--
+-- Recipes Forever added aren't in the database (user, 2026-12-22: Pattern:
+-- Supple Scorpid Bracers showed only its AH price, Runic Leather Bracers
+-- its craft lines). For those, the recipe item's name without "Pattern: "
+-- is the name of what it makes, found among the recipes your profession
+-- windows have shown, by what it makes or by the recipe's own name, with
+-- no colons (user, 2026-12-22: "Recipe: Transmute Legionite" teaches
+-- "Transmute: Legionite", which makes Legionite Bar). The name list is
+-- made again on a miss, at most every few seconds, for recipes seen since.
+local byItem, byItemFrom
+local byName, byNameAt = nil, -100
+local function NameKey(text)
+    return (text:lower():gsub(":", ""):gsub("%s+", " "))
+end
+local function RecipeIDByName(itemID)
+    local classID = select(6, C_Item.GetItemInfoInstant(itemID))
+    if classID ~= 9 then return nil end -- not a recipe item
+    local name = C_Item.GetItemNameByID(itemID)
+    local made = name and name:match("^[^:]+:%s*(.+)$")
+    if not made then return nil end
+    made = NameKey(made)
+    if not (byName and byName[made]) and GetTime() - byNameAt > 5 then
+        byName, byNameAt = {}, GetTime()
+        -- Known last, so one you know wins a name both lists have
+        for _, list in ipairs({ GoldsmithDB.unlearned or {}, GoldsmithDB.recipes or {} }) do
+            for recipeID, r in pairs(list) do
+                if r.outputItemID then
+                    if r.outputName then byName[NameKey(r.outputName)] = recipeID end
+                    if r.name then byName[NameKey(r.name)] = recipeID end
+                end
+            end
+        end
+    end
+    return byName and byName[made]
+end
+
+local function RecipeForItem(itemID)
+    if not byItem or byItemFrom ~= Data() then
+        byItem, byItemFrom = {}, Data()
+        for recipeID, r in pairs(Data().recipes) do
+            for _, id in ipairs(r.items or {}) do byItem[id] = byItem[id] or recipeID end
+        end
+    end
+    local recipeID = byItem[itemID] or RecipeIDByName(itemID)
+    if not recipeID then return nil end
+    local known = GoldsmithDB.recipes and GoldsmithDB.recipes[recipeID]
+    if known then return known, addon:GetCrafter(recipeID) or addon.charKey end
+    local recipe = GoldsmithDB.unlearned and GoldsmithDB.unlearned[recipeID]
+    if not recipe then return nil end
+    local learners = recipe.learners or {}
+    if learners[addon.charKey] then return recipe, addon.charKey end
+    for _, key in ipairs(addon:Keys(learners)) do
+        if GoldsmithDB.characters[key] and addon:IsCharacterIncluded(key) then return recipe, key end
+    end
+    return recipe, addon.charKey
+end
+
+local function RecipeHover(tooltip, data)
+    if tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip then return end
+    if not (addon.isForever and GoldsmithDB and addon.ledger and data and data.id) then return end
+    if addon:Setting("tooltips") == "off" then return end
+    local recipe, who = RecipeForItem(data.id)
+    if not (recipe and recipe.outputItemID) then return end
+    -- The crafted item's numbers as a trainer's hover gives them: cost,
+    -- profit, AH, vendor, disenchanted, sold per day (user, 2026-12-20, at
+    -- the AH's patterns: "i need the data on the item as if i were hovering
+    -- the item"; only cost and profit showed)
+    addon:AddRecipePayLines(tooltip, recipe.outputItemID, recipe, who)
+end
+
+-- Skill-up colours: when a craft turns yellow, green and grey (user,
+-- 2026-12-02: "goldsmith should tell me when a craft will go yellow or
+-- green"). The game only says the colour now and the level it turns grey
+-- (maxTrivialLevel). Sure numbers, best first: a colour change seen in
+-- game, at the skill it happened; Forever's grey; vanilla's yellow when
+-- Forever's grey matches vanilla's. Forever moved about half the recipes
+-- (Tuxedo Jacket grey 295 -> 185): then yellow keeps vanilla's distance
+-- below grey, marked ~ until seen. Green is halfway between yellow and
+-- grey, as the game counts it. Saved in GoldsmithDB.skillColors.
+local function ColorsDB()
+    local db, lab = GoldsmithDB, GoldsmithDB.lab or {}
+    -- Seen while the user ran the lab build: carried over once
+    db.skillColors = db.skillColors or lab.skillColors or {}
+    db.skillSeen = db.skillSeen or lab.skill or {}
+    return db.skillColors, db.skillSeen
+end
+
+local lastSeen = {} -- [recipeID] = { difficulty, skill }, this session
+local greyRead = {} -- recipes whose grey was read this session
+
+local function ReadOpenProfession()
+    if not (addon.isForever and GoldsmithDB and GoldsmithDB.recipes and addon.char and addon.charKey) then return end
+    if addon.IsOwnProfessionWindow and not addon:IsOwnProfessionWindow() then return end
+    local okP, prof = pcall(C_TradeSkillUI.GetBaseProfessionInfo)
+    if not (okP and type(prof) == "table" and prof.professionName) then return end
+    local skill = prof.skillLevel
+    -- No skillLevel in this client: the game's profession list
+    if not skill and GetProfessions and GetProfessionInfo then
+        for _, index in pairs({ GetProfessions() }) do
+            local name, _, level = GetProfessionInfo(index)
+            if name == prof.professionName then skill = level end
+        end
+    end
+    if not skill then return end
+    local colors, skills = ColorsDB()
+    skills[addon.charKey] = skills[addon.charKey] or {}
+    skills[addon.charKey][prof.professionName] = skill
+    local okI, ids = pcall(C_TradeSkillUI.GetAllRecipeIDs)
+    if not okI or type(ids) ~= "table" then return end
+    for _, id in ipairs(ids) do
+        if GoldsmithDB.recipes[id] or (GoldsmithDB.enchants and GoldsmithDB.enchants[id]) then
+            local ok, info = pcall(C_TradeSkillUI.GetRecipeInfo, id)
+            if ok and type(info) == "table" and info.learned then
+                local d = info.relativeDifficulty
+                local grey = info.maxTrivialLevel
+                -- Not a grey that's already passed while it still gives skill
+                -- (Enchant Bracer - Inferior Stamina said 25)
+                if not greyRead[id] and grey and grey > 0 and (d == 3 or grey > skill) then
+                    greyRead[id] = true
+                    colors[id] = colors[id] or {}
+                    colors[id].grey = grey
+                end
+                -- A colour change one point after the last reading: it
+                -- changes at exactly this skill
+                local prev = lastSeen[id]
+                if prev and d and prev[1] and d == prev[1] + 1 and skill == prev[2] + 1 then
+                    colors[id] = colors[id] or {}
+                    if d == 1 then colors[id].yellow = skill
+                    elseif d == 2 then colors[id].green = skill
+                    elseif d == 3 then colors[id].grey = skill end
+                end
+                lastSeen[id] = { d, skill }
+            end
+        end
+    end
+end
+
+do
+    local pending = false
+    local frame = CreateFrame("Frame")
+    frame:RegisterEvent("TRADE_SKILL_SHOW")
+    frame:RegisterEvent("TRADE_SKILL_LIST_UPDATE")
+    frame:SetScript("OnEvent", function()
+        if pending then return end
+        pending = true
+        C_Timer.After(0.3, function()
+            pending = false
+            pcall(ReadOpenProfession)
+        end)
+    end)
+end
+
+-- { yellow, green, grey, ySure, gSure, greySure }, or nil when nothing's known
+function addon:SkillLevels(recipe)
+    local id = recipe and recipe.recipeID
+    if not id then return nil end
+    local seen = ColorsDB()[id] or {}
+    local v = Data().colors and Data().colors[id]
+    local grey = seen.grey or recipe.grayLevel
+    local greySure = grey ~= nil
+    local yellow, ySure
+    if v then
+        grey = grey or v[2]
+        yellow = grey - (v[2] - v[1])
+        ySure = greySure and grey == v[2]
+    end
+    if seen.yellow then yellow, ySure = seen.yellow, true end
+    if not grey then return nil end
+    local L = { yellow = yellow, grey = grey, ySure = ySure, greySure = greySure }
+    if yellow then
+        L.green, L.gSure = math.floor((yellow + grey) / 2), ySure and greySure
+    end
+    if seen.green then L.green, L.gSure = seen.green, true end
+    return L
+end
+
+-- The skill to count from: the profession window's last reading, or the
+-- character's saved one, whichever is higher (skill only goes up)
+local function SkillOf(charKey, profession)
+    local _, skills = ColorsDB()
+    local lab = skills[charKey] and skills[charKey][profession]
+    local c = GoldsmithDB.characters[charKey]
+    local p = c and c.professions and c.professions[profession]
+    local saved = p and p.skill
+    if lab and saved then return math.max(lab, saved) end
+    return lab or saved
+end
+
+-- Chance of a point at skill k: orange always, then (grey - k) / (grey - yellow)
+local function PointChance(k, L)
+    if k < L.yellow then return 1 end
+    if k >= L.grey then return 0 end
+    return math.min(1, (L.grey - k) / (L.grey - L.yellow))
+end
+
+-- Lines in the Crafts hover (Crafts.lua CraftTooltip / EnchantTooltip)
+function addon:AddSkillUpLines(tooltip, item)
+    if not addon.isForever or not item or item.salvage then return end
+    local recipe = item.recipe
+    local L = addon:SkillLevels(recipe)
+    -- Nothing without a yellow to count to: grey alone didn't help (user,
+    -- 2026-12-02: "if there is no way to do the prediction ... leave it out")
+    if not (L and L.yellow) then return end
+    local skill = recipe.profession and SkillOf(item.charKey or addon.charKey, recipe.profession)
+    -- Nothing once it can't give a point: grey, or the profession at its
+    -- cap (user, 2026-12-26)
+    if skill and skill >= L.grey then return end
+    local c = GoldsmithDB.characters[item.charKey or addon.charKey]
+    local p = c and c.professions and recipe.profession and c.professions[recipe.profession]
+    if skill and p and p.maxSkill and p.maxSkill > 0 and skill >= p.maxSkill then return end
+    tooltip:AddLine(" ")
+    tooltip:AddDoubleLine("Skill-ups", skill and (recipe.profession .. " " .. skill) or "", 1, 1, 1, 0.8, 0.8, 0.8)
+    local function Row(label, value, sure, r, g, b)
+        if value then tooltip:AddDoubleLine("    " .. label, (sure and "" or "~") .. value, r, g, b, r, g, b) end
+    end
+    Row("Yellow at", L.yellow, L.ySure, 1, 1, 0)
+    Row("Green at", L.green, L.gSure, 0.25, 0.75, 0.25)
+    Row("Grey at", L.grey, L.greySure, 0.6, 0.6, 0.6)
+    -- How many crafts: only for one you can make now
+    if skill and not item.unlearned and L.yellow and L.green and L.grey > L.yellow then
+        local text
+        local about = (L.ySure and L.greySure) and "" or "About "
+        if skill < L.yellow then
+            local n = L.yellow - skill
+            text = string.format("%s%d %s to yellow", about, n, n == 1 and "craft" or "crafts")
+        elseif skill < L.green then
+            local n = 0
+            for k = skill, L.green - 1 do n = n + 1 / PointChance(k, L) end
+            text = string.format("About %d crafts to green", math.floor(n + 0.5))
+        elseif skill < L.grey then
+            local n = 1 / PointChance(skill, L)
+            text = string.format("About %s crafts a point", n < 10 and string.format("%.1f", n) or string.format("%d", math.floor(n + 0.5)))
+        end
+        if text then tooltip:AddLine("    " .. text, 1, 1, 1) end
+    end
+    local note
+    if not L.greySure then
+        note = "~ from vanilla. Open the profession for Forever's numbers."
+    elseif not (L.ySure and L.gSure) then
+        note = "~ Forever moved this recipe: a guess until it changes colour."
+    end
+    -- With Ctrl, as the other explanations (user, 2026-12-26)
+    if note then addon:Explain(tooltip, "    " .. note) end
+end
+
+-- After Goldsmith's own item lines (registered in InitializePricing), so
+-- the recipe item's AH price comes first and the craft lines after it
+if TooltipDataProcessor and Enum and Enum.TooltipDataType then
+    local baseInitializePricing = addon.InitializePricing
+    function addon:InitializePricing(...)
+        baseInitializePricing(self, ...)
+        TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
+            addon:TooltipBegin(tooltip)
+            RecipeHover(tooltip, data)
+            addon:TooltipEnd(tooltip)
+        end)
+    end
+end
+
+-- A trainer's recipe hover: what it pays before you learn it (user,
+-- 2026-12-20: Nightscape Headband cost 35s and disenchants for 45s, known
+-- only once learned; "it would be nice to know ahead of time before
+-- learning a recipe ... cost to craft, AH price, vendor price, and DE
+-- price. I'm always asking that question"). The trainer's hover isn't an
+-- item hover Goldsmith's lines join, so they're added here, for you (who's
+-- at the trainer). Materials come from your profession window
+-- (GoldsmithDB.recipes or .unlearned): one never seen there shows nothing.
+-- Enchants make no item: nothing for them yet.
+local function RecipeForOutput(itemID)
+    for _, list in ipairs({ GoldsmithDB.recipes or {}, GoldsmithDB.unlearned or {} }) do
+        for _, r in pairs(list) do
+            if r.outputItemID == itemID then return r end
+        end
+    end
+end
+
+-- recipe, who: the recipe and whose stats (default: the one that makes
+-- itemID, and you)
+function addon:AddRecipePayLines(tooltip, itemID, recipe, who)
+    recipe = recipe or (itemID and RecipeForOutput(itemID))
+    if not recipe then return false end
+    who = who or addon.charKey
+    local info
+    addon:WithCharacter(who, function() info = addon:GetRecipeProfit(recipe, itemID) end)
+    if not (info and info.cost and info.cost > 0) then return false end
+    local M = function(c) return addon:FormatMoney(c) end
+    addon:TooltipLine(tooltip, "cost to craft", M(info.cost) .. (info.partial and "+" or "") .. " each", 1, 1, 1, 1, 1, 1)
+    -- What one makes each way, after the AH cut; the profit goes by the
+    -- best of them (DisenchantCraft.lua, as the Crafts tab does)
+    local best = info.exit and info.exit.kind or (info.price and "ah")
+    if info.profit and best then
+        local r, g, b = 0.3, 1, 0.3
+        if info.profit < 0 then r, g, b = 1, 0.3, 0.3 end
+        local way = best == "disenchant" and "disenchanted" or best == "vendor" and "to a vendor" or "on the AH"
+        addon:TooltipLine(tooltip, "profit " .. way, string.format("%s%s each", info.profit >= 0 and "+" or "-",
+            M(math.abs(info.profit))), 1, 1, 1, r, g, b)
+    end
+    if addon:Setting("tooltips") == "short" then return true end
+    local sub = addon:TooltipSubIndent(tooltip)
+    local function Way(label, value, note)
+        tooltip:AddDoubleLine(sub .. label, value and (M(value) .. (note or "")) or "-", 0.7, 0.7, 0.7, 0.9, 0.9, 0.9)
+    end
+    Way("AH after the cut", info.price and info.price * 0.95)
+    local vendor = select(11, C_Item.GetItemInfo(itemID))
+    Way("To a vendor", vendor and vendor > 0 and vendor or nil)
+    for _, w in ipairs(addon:CraftWays(itemID, info)) do
+        if w.average then Way(w.label, w.each, w.plus and "+") end
+    end
+    if info.demand then
+        local r, g, b = addon:Color(addon:DemandColor(info.demand, itemID))
+        addon:TooltipLine(tooltip, "sold per day", string.format("%s (%s)", addon:FormatDemand(info.demand),
+            info.demandSource), 1, 1, 1, r, g, b)
+    end
+    return true
+end
+
+local function TrainerHover(tooltip, index)
+    if not (addon.isForever and GoldsmithDB and addon.ledger and addon.charKey) then return end
+    if addon:Setting("tooltips") == "off" then return end
+    local link = GetTrainerServiceItemLink and GetTrainerServiceItemLink(index)
+    local itemID = link and tonumber(link:match("item:(%d+)"))
+    if not itemID then return end
+    addon:TooltipBegin(tooltip)
+    local added = addon:AddRecipePayLines(tooltip, itemID)
+    addon:TooltipEnd(tooltip)
+    if added then tooltip:Show() end
+end
+if GameTooltip and GameTooltip.SetTrainerService then
+    hooksecurefunc(GameTooltip, "SetTrainerService", TrainerHover)
+end
+
+_G.Goldsmith = addon
