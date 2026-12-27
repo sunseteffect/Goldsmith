@@ -4200,6 +4200,8 @@ local function Extra()
     detailHidden = true
     return false
 end
+-- The same for item hover lines drawn elsewhere (Crates.lua)
+function addon:TooltipExtra() return Extra() end
 local function Detail(tooltip, text)
     if IsControlKeyDown() then
         tooltip:AddLine("  " .. text, 0.6, 0.6, 0.6)
@@ -4377,6 +4379,22 @@ local function AddTooltipLines(tooltip, data)
             string.format("%+.0f%% (usual %s, %s)", pct, FormatGold(insight.usual),
                 insight.regional and "region, 7 days" or (insight.days .. " days")),
             1, 1, 1, r, g, b)
+    end
+    -- How well it sells, with Ctrl, for something you don't craft (crafts
+    -- show it under their profit; user, 2026-12-26: "when holding control
+    -- on a sellable item in my bags can it show the sales rate and sales
+    -- per day")
+    if not short and not recipe and listable and Extra() then
+        local demand, demandSource = addon:GetDemand(data.id, name)
+        if demand then
+            local r, g, b = addon:Color(addon:DemandColor(demand, data.id))
+            tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r sold per day", string.format("%s (%s)", addon:FormatDemand(demand), demandSource), 1, 1, 1, r, g, b)
+        end
+        local rate = addon:GetSaleRate(data.id)
+        if rate then
+            local r, g, b = addon:Color(addon:SaleRateColor(rate))
+            tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r sale rate", addon:FormatSaleRate(rate) .. " of listings sell", 1, 1, 1, r, g, b)
+        end
     end
     -- A Waylaid Crate (Forever): what filling it costs
     -- and what it costs filled: from what yours cost you, or today's AH

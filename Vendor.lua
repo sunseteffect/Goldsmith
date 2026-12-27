@@ -330,6 +330,43 @@ function addon:VendorFor(itemID)
     return best
 end
 
+-- Banks, learned as you open them, for Directions on "Take from the
+-- bank" (user, 2026-12-26: "can directions put a pin on the bank in the
+-- city you are in?"). Where you stood, one per map, the last banker you
+-- used there. GoldsmithDB.banks[mapID] = { mapID, x, y, zone, faction,
+-- seen }; name "Bank" for VendorPlace ("Bank, Thunder Bluff").
+function addon:LearnBank()
+    local mapID = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    local pos = mapID and C_Map.GetPlayerMapPosition and C_Map.GetPlayerMapPosition(mapID, "player")
+    if not pos then return end
+    local x, y
+    if pos.GetXY then x, y = pos:GetXY() else x, y = pos.x, pos.y end
+    if not (x and y) then return end
+    GoldsmithDB.banks = GoldsmithDB.banks or {}
+    GoldsmithDB.banks[mapID] = {
+        mapID = mapID, x = x, y = y, name = "Bank",
+        zone = GetZoneText and GetZoneText() or nil,
+        faction = UnitFactionGroup and UnitFactionGroup("npc") or nil,
+        seen = time(),
+    }
+end
+
+-- The bank to go to: one on your side in the map you're in, else the one
+-- you used last. Nil until you've opened one.
+function addon:BankFor()
+    local best, bestScore
+    local mapHere = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    local mine = UnitFactionGroup and UnitFactionGroup("player")
+    for mapID, b in pairs(GoldsmithDB.banks or {}) do
+        local faction = b.faction ~= "Neutral" and b.faction or CITY_SIDE[mapID]
+        if (faction == nil or faction == mine) and b.x and b.y then
+            local score = (b.seen or 0) + (mapID == mapHere and 1e10 or 0)
+            if not bestScore or score > bestScore then best, bestScore = b, score end
+        end
+    end
+    return best
+end
+
 -- "Kaelyn, Orgrimmar"
 function addon:VendorPlace(v)
     if not v then return nil end
@@ -356,10 +393,26 @@ function addon:SetVendorWaypoint(v)
     return true
 end
 
-for _, event in ipairs({ "MERCHANT_SHOW", "MERCHANT_CLOSED", "MERCHANT_UPDATE", "BAG_UPDATE_DELAYED" }) do
+for _, event in ipairs({ "MERCHANT_SHOW", "MERCHANT_CLOSED", "MERCHANT_UPDATE", "BAG_UPDATE_DELAYED",
+                         "BANKFRAME_OPENED", "BANKFRAME_CLOSED" }) do
     events:RegisterEvent(event)
 end
+local bankTrip = false
 events:SetScript("OnEvent", function(_, event)
+    -- The bank, as a vendor: learned, its pin cleared, then the next stop
+    if event == "BANKFRAME_OPENED" then
+        pcall(addon.LearnBank, addon)
+        bankTrip = addon.pinnedVendor == "bank"
+        if bankTrip and addon.ClearVendorPin then addon:ClearVendorPin() end
+        return
+    elseif event == "BANKFRAME_CLOSED" then
+        local trip = bankTrip
+        bankTrip = false
+        if trip and addon.PinNextVendor and not addon.pinnedVendor then
+            C_Timer.After(1, function() if not addon.pinnedVendor then addon:PinNextVendor("bank") end end)
+        end
+        return
+    end
     if event == "MERCHANT_SHOW" then
         CreatePanel()
         -- The vendor's list fills in a moment after the window opens

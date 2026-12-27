@@ -1009,7 +1009,10 @@ function addon:QueueStops(q)
     local stops = {}
     if not q then return stops end
     local bank = addon:QueueFromBank(q)
-    if #bank > 0 then table.insert(stops, { kind = "bank", label = "Take from the bank", items = bank }) end
+    if #bank > 0 then
+        table.insert(stops, { kind = "bank", label = "Take from the bank", items = bank,
+            bank = addon.BankFor and addon:BankFor() or nil })
+    end
     -- Vendors: by the vendor you'd buy from (learned as you visit them)
     local byVendor, order, unknown = {}, {}, {}
     for _, e in ipairs(q.buyVendor or {}) do
@@ -1048,14 +1051,16 @@ end
 -- The map pin on the next vendor the queue needs (Directions on). The
 -- game holds one pin, so it's the first; opening that vendor takes it off
 -- and closing it moves it to the next one still needed (Vendor.lua).
--- skipNpcID: the vendor just visited.
+-- skipNpcID: the vendor just visited ("bank": the bank). The bank is a
+-- stop too, once you've opened one (pinnedVendor "bank").
 function addon:PinNextVendor(skipNpcID)
     if GoldsmithDB.ui2.stopDirections == false then return false end
     local q = addon:BuildQueue(addon.charKey)
     for _, stop in ipairs(addon:QueueStops(q)) do
-        local v = stop.vendor
-        if v and v.npcID ~= skipNpcID and addon:SetVendorWaypoint(v) then
-            addon.pinnedVendor = v.npcID
+        local v = stop.vendor or stop.bank
+        local key = stop.vendor and v.npcID or "bank"
+        if v and key ~= skipNpcID and addon:SetVendorWaypoint(v) then
+            addon.pinnedVendor = key
             return true
         end
     end
@@ -1579,6 +1584,26 @@ local function TogglePinned()
     if panel.pin then panel.pin:Update() end
 end
 
+-- The Queue tab's "Keep panel on screen": the same as the pin, without
+-- opening a profession first to reach it (user, 2026-12-26: "the only way
+-- to open the queue widget is to open a profession")
+function addon:QueuePanelPinned() return Pinned() end
+function addon:QueuePanelShown() return panel ~= nil and panel:IsShown() end
+function addon:SetQueuePanelPinned(on)
+    if on == Pinned() then return end
+    if not on then
+        if panel then TogglePinned() else GoldsmithDB.ui2.queuePinned = nil end
+        return
+    end
+    if panel then
+        TogglePinned()
+    else
+        -- Not made yet: the screen's right side (PlacePanel)
+        GoldsmithDB.ui2.queuePinned = {}
+    end
+    UpdateSoon()
+end
+
 local function PanelMenu()
     if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
     MenuUtil.CreateContextMenu(panel, function(_, root)
@@ -1695,7 +1720,7 @@ local function CreatePanel()
     end)
     UI.SetTooltip(panel.directions, function(tooltip)
         tooltip:AddLine("Directions", 1, 1, 1)
-        tooltip:AddLine("Vendor lines say which vendor sells it and where; click one for a map waypoint. Vendors are learned as you visit them.", 0.6, 0.6, 0.6, true)
+        tooltip:AddLine("Vendor and bank lines say where; click one for a map waypoint. Vendors and banks are learned as you visit them.", 0.6, 0.6, 0.6, true)
     end)
     panel.stopLines = {}
     for i = 1, STOP_LINES do
@@ -1708,8 +1733,9 @@ local function CreatePanel()
         line.text:SetPoint("RIGHT", line.status, "LEFT", -6, 0)
         line:SetScript("OnClick", function(self)
             local stop = self.stop
-            if self.place and stop and stop.vendor and GoldsmithDB.ui2.stopDirections ~= false and addon:SetVendorWaypoint(stop.vendor) then
-                addon.pinnedVendor = stop.vendor.npcID
+            local where = stop and (stop.vendor or stop.bank)
+            if self.place and where and GoldsmithDB.ui2.stopDirections ~= false and addon:SetVendorWaypoint(where) then
+                addon.pinnedVendor = stop.vendor and stop.vendor.npcID or "bank"
             end
         end)
         UI.SetTooltip(line, function(tooltip)
@@ -1720,6 +1746,10 @@ local function CreatePanel()
                 tooltip:AddDoubleLine(e.name or "?", tostring(e.quantity or 0), 0.8, 0.8, 0.8, 1, 1, 1)
             end
             local directions = GoldsmithDB.ui2.stopDirections ~= false
+            if stop.kind == "bank" and directions and stop.bank then
+                tooltip:AddLine(addon:VendorPlace(stop.bank), 0.6, 0.6, 0.6)
+                if line.place then addon:ClickHint(tooltip, "Click for a map waypoint") end
+            end
             if stop.kind == "vendor" and directions then
                 if stop.vendor then
                     tooltip:AddLine(addon:VendorPlace(stop.vendor), 0.6, 0.6, 0.6)
@@ -1942,12 +1972,13 @@ local function UpdatePanel()
     panel.knownVendor = false
     local rows = {}
     for _, stop in ipairs(stops) do
-        if stop.vendor then panel.knownVendor = true end
+        if stop.vendor or stop.bank then panel.knownVendor = true end
         local cost = 0
         for _, e in ipairs(stop.items) do cost = cost + (e.cost or 0) end
         table.insert(rows, { stop = stop, text = stop.label, color = "gold", status = cost > 0 and addon:FormatMoney(cost) or "" })
-        if stop.kind == "vendor" and directions and stop.vendor then
-            table.insert(rows, { stop = stop, text = addon:VendorPlace(stop.vendor), color = "hint", indent = STOP_INDENT, place = true })
+        local where = stop.vendor or stop.bank
+        if directions and where then
+            table.insert(rows, { stop = stop, text = addon:VendorPlace(where), color = "hint", indent = STOP_INDENT, place = true })
         end
         for n, e in ipairs(stop.items) do
             if n > STOP_ITEMS then

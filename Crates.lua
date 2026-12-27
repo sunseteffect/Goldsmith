@@ -129,9 +129,14 @@ function addon:AddCrateTooltipLines(tooltip, itemName, short, crateCost)
     tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r cost to fill",
         best.cost and (Cost(best) .. " (" .. best.name .. ")") or "no prices", 1, 1, 1, 1, 0.82, 0)
     if short then return end
-    for i, o in ipairs(list) do
-        local c = i == 1 and 1 or 0.8
-        tooltip:AddDoubleLine("  " .. Label(o), Cost(o), c, c, c, c, c, c)
+    -- Each bundle's cost, under Cost to fill, with Ctrl (user, 2026-12-26:
+    -- "indent the items under cost to fill and put them behind control")
+    if addon:TooltipExtra() then
+        local indent = "  "
+        for i, o in ipairs(list) do
+            local c = i == 1 and 1 or 0.8
+            tooltip:AddDoubleLine(indent .. Label(o), Cost(o), c, c, c, c, c, c)
+        end
     end
     if best.cost and crateCost then
         local total = crateCost + best.cost

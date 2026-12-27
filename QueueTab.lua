@@ -336,6 +336,16 @@ local function Create(parent)
 
     view.title = UI.Text(parent, "heading")
     view.title:SetPoint("TOPLEFT", 0, -4)
+    -- The queue panel without opening a profession (Queue.lua)
+    view.pin = UI.Checkbox(parent, "Keep panel on screen", function(checked)
+        addon:SetQueuePanelPinned(checked)
+        view.pin:SetChecked(addon:QueuePanelPinned())
+    end)
+    view.pin:SetPoint("LEFT", view.title, "RIGHT", 20, 0)
+    UI.SetTooltip(view.pin, function(tooltip)
+        tooltip:AddLine("Keep panel on screen", 1, 1, 1)
+        tooltip:AddLine("Shows the queue panel with Craft next, profession window open or not. Drag it where you like.", 0.8, 0.8, 0.8, true)
+    end, "ANCHOR_BOTTOM")
 
     view.clear = UI.Button(parent, "Clear", 70, 24, function()
         if view.q and #view.q.rows > 0 then
@@ -601,6 +611,8 @@ local function Refresh(v)
     v.next = q.mine and addon:QueueNextRow(q) or nil
 
     v.title:SetText(string.format("%s's queue", CharName(key)))
+    v.pin:SetShown(q.mine == true)
+    v.pin:SetChecked(addon:QueuePanelPinned())
     v.who:SetLabel(addon:ClassColoredChar(key, CharName(key)))
     v.who:SetShown(#addon:GetQueuedCharacters() > 1 or v.charKey ~= nil)
     v.clear:SetEnabled(#q.rows > 0)

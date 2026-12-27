@@ -149,6 +149,10 @@ local CRAFT = {
     -- One craft's total only when a craft makes more than one: "5.00g each
     -- (5.00g a craft)" said the same thing twice (declutter S25,
     -- 2026-12-26)
+    crafts = function(view)
+        local box = view.CreateMultipleInputBox
+        return box and box.GetValue and tonumber(box:GetValue()) or nil
+    end,
     lines = function(p)
         local several = math.abs(p.perCraft - 1) > 0.01
         local cost = (p.complete and "" or "at least ") .. Money(p.cost / p.perCraft) .. " each"
@@ -161,10 +165,25 @@ local CRAFT = {
         elseif not p.unitPrice then
             second = addon:Colorize("No AH price for what it makes", "muted")
         else
+            -- The batch in the Create box and the return on what you put
+            -- in (user, 2026-12-26: "can this say the total profit for the
+            -- batch and show ROI"): "+19c each · +1s 52c for 8 (5%)"
             local profit = CraftWorth(p) - p.cost
+            local crafts = math.max(1, math.floor(tonumber(p.crafts) or 1))
             second = "Profit: " .. (p.complete and "" or "at most ")
                 .. addon:Colorize(addon:FormatSignedMoney(profit / p.perCraft), addon:MoneyColor(profit)) .. " each"
-                .. (several and string.format(" (%s a craft)", addon:FormatSignedMoney(profit)) or "")
+            if crafts > 1 then
+                second = second .. " · " .. addon:Colorize(addon:FormatSignedMoney(profit * crafts), addon:MoneyColor(profit))
+                    .. string.format(several and " for %d crafts" or " for %d", crafts)
+            elseif several then
+                second = second .. " · " .. addon:FormatSignedMoney(profit) .. " a craft"
+            end
+            if p.cost > 0 then
+                -- Toward zero, as on the Crafts tab
+                local roi = profit / p.cost * 100
+                roi = roi >= 0 and math.floor(roi) or math.ceil(roi)
+                second = second .. string.format(" (%d%%)", roi)
+            end
         end
         return "Your materials: " .. cost, second
     end,
@@ -344,6 +363,11 @@ local function Update(page)
         line:SetFontObject(font)
         line:SetTextColor(1, 1, 1)
     end
+    -- How many the Create box says (the profession window only)
+    if def.crafts then
+        local okC, crafts = pcall(def.crafts, view)
+        page.preview.crafts = okC and crafts or nil
+    end
     local first, second, third = def.lines(page.preview)
     holder.line1:SetText(first)
     holder.line2:SetText(second)
@@ -396,6 +420,12 @@ local function Hook(page)
     -- concentration) redrawn
     if form.Init then hooksecurefunc(form, "Init", soon) end
     if form.UpdateDetailsStats then hooksecurefunc(form, "UpdateDetailsStats", soon) end
+    -- The Create box's number: the batch's total profit
+    local box = view.CreateMultipleInputBox
+    if box then
+        if box.SetValue then pcall(hooksecurefunc, box, "SetValue", soon) end
+        if box.HasScript and box:HasScript("OnTextChanged") then pcall(box.HookScript, box, "OnTextChanged", soon) end
+    end
     view:HookScript("OnShow", soon)
     view:HookScript("OnHide", soon)
     form:HookScript("OnShow", soon)
