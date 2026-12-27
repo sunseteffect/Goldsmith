@@ -6,7 +6,7 @@ local callbacks = {}
 TooltipDataProcessor.AddTooltipPostCall = function(_, fn) table.insert(callbacks, fn) end
 local db = bench.LoadSaved()
 db.foreverTest = true
-db.disenchant, db.boughtFor, db.labBoughtFor = nil, nil, nil
+db.disenchant, db.dealBuys, db.labBoughtFor = nil, nil, nil
 -- What was picked on the lab's tab carries over
 db.lab = { deLog = {}, deMinEach = 500 }
 db.settings = db.settings or {}
@@ -110,7 +110,7 @@ addon:NoteBuyFor(list[2])
 addon.ledger:addCost("Enchanting", "Bench Junk", 1, 900, "PURCHASE", CLOTH)
 bench.SetBags({ [CLOTH] = 1 })
 bench.Has("for a vendor, not gear", Hover(CLOTH), "ought: sell to a vendor", true)
-GoldsmithDB.boughtFor[ARMOR] = { exit = "disenchant", time = time() - 16 * 60 }
+GoldsmithDB.dealBuys[ARMOR] = { exit = "disenchant", time = time() - 16 * 60 }
 bench.Equal("never bought: forgotten", addon:BoughtFor(ARMOR), nil)
 
 -- A big scan: worked out in one go, so it has to be quick

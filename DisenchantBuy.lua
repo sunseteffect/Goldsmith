@@ -84,23 +84,24 @@ end
 -- it to DE or vendor? Like when the item is in your bag?"). Noted when its
 -- row is clicked; it counts once a purchase was recorded soon after, until
 -- none of your characters hold it (an AH buy waits in the mail first).
--- GoldsmithDB.boughtFor = { [itemID] = { exit = "disenchant" or "vendor",
+-- (GoldsmithDB.boughtFor is Buy next's, for your other characters.)
+-- GoldsmithDB.dealBuys = { [itemID] = { exit = "disenchant" or "vendor",
 -- time, bought, seen (held since) } }
 local BOUGHT_WINDOW = 15 * 60
 local BOUGHT_KEPT = 30 * 86400
 
 function addon:NoteBuyFor(e)
     if not addon.isForever then return end
-    GoldsmithDB.boughtFor = GoldsmithDB.boughtFor or {}
-    local exit, old = e.exit or "vendor", GoldsmithDB.boughtFor[e.itemID]
+    GoldsmithDB.dealBuys = GoldsmithDB.dealBuys or {}
+    local exit, old = e.exit or "vendor", GoldsmithDB.dealBuys[e.itemID]
     -- One already bought for the same stays bought
     if old and old.exit == exit then old.time = time() return end
-    GoldsmithDB.boughtFor[e.itemID] = { exit = exit, time = time() }
+    GoldsmithDB.dealBuys[e.itemID] = { exit = exit, time = time() }
 end
 
 -- "disenchant", "vendor" or nil
 function addon:BoughtFor(itemID)
-    local all = GoldsmithDB and GoldsmithDB.boughtFor
+    local all = GoldsmithDB and GoldsmithDB.dealBuys
     local b = all and itemID and all[itemID]
     if not b then return nil end
     if not b.bought and addon.ledger then
