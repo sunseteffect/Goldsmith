@@ -1122,6 +1122,10 @@ local function DisenchantsToo()
     return addon.isForever and addon:Disenchanter() ~= nil
 end
 
+-- What to do with a row's item: DE to disenchant, AH to sell at your own,
+-- nothing for a vendor
+local FLIP_TAGS = { disenchant = "|cff9d7bffDE|r ", ah = "|cff4fc3f7AH|r " }
+
 local function FlipName(e) return C_Item.GetItemNameByID(e.itemID) or ("item " .. e.itemID) end
 
 local function DropFlip(e)
@@ -1531,9 +1535,15 @@ ShowFlips = function()
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                 GameTooltip:SetItemByID(e.itemID)
                 GameTooltip:AddLine(" ")
-                if e.exit == "disenchant" then
-                    addon:AddDisenchantFlipLines(GameTooltip, e, flipMethod == "pages")
-                    GameTooltip:AddLine("Click twice to buy the cheapest. Shift-click to search", 0.6, 0.6, 0.6)
+                if e.exit then
+                    local search = e.exit == "ah" and FlipIsCommodity(e.itemID)
+                    if e.exit == "ah" then
+                        addon:AddNeutralFlipLines(GameTooltip, e)
+                    else
+                        addon:AddDisenchantFlipLines(GameTooltip, e, flipMethod == "pages")
+                    end
+                    GameTooltip:AddLine(search and "Click to search it and buy" or "Click twice to buy the cheapest. Shift-click to search",
+                        0.6, 0.6, 0.6)
                     GameTooltip:Show()
                     return
                 end
@@ -1550,11 +1560,13 @@ ShowFlips = function()
         end
     end
     local both = DisenchantsToo()
-    flipFrame.title:SetText(both and "BUY UNDER VALUE" or "BUY TO VENDOR")
+    local flips = addon.isForever and addon:Setting("neutralFlips") and neutralAH
+    flipFrame.title:SetText((both or flips) and "BUY UNDER VALUE" or "BUY TO VENDOR")
     local total, cost = 0, 0
     for _, e in ipairs(flipList) do total, cost = total + e.gain, cost + (e.cost or 0) end
     if #flipList == 0 then
-        flipFrame.note:SetText(both and "Nothing under vendor or disenchant value in the last scan."
+        flipFrame.note:SetText(flips and "Nothing under value in the last scan."
+            or both and "Nothing under vendor or disenchant value in the last scan."
             or "Nothing under vendor price in the last scan.")
     else
         -- What it all costs, and what your gold makes when it's short
@@ -1570,6 +1582,8 @@ ShowFlips = function()
         end
         flipFrame.note:SetText(text)
     end
+    local need = addon:NeutralFlipsNeed()
+    if need then flipFrame.note:SetText(flipFrame.note:GetText() .. "\n" .. need) end
     local top = 30 + math.ceil(flipFrame.note:GetStringHeight())
     local shown = math.min(#flipList, FLIP_ROWS)
     for i, row in ipairs(flipFrame.rows) do
@@ -1579,8 +1593,7 @@ ShowFlips = function()
         row:SetPoint("TOPLEFT", 10, -top - (i - 1) * FLIP_ROW_HEIGHT)
         row:SetPoint("RIGHT", -10, 0)
         if e then
-            -- DE: to disenchant, not for a vendor
-            row.name:SetText(string.format("%s%s x%d", e.exit == "disenchant" and "|cff9d7bffDE|r " or "", FlipName(e), e.count))
+            row.name:SetText(string.format("%s%s x%d", FLIP_TAGS[e.exit] or "", FlipName(e), e.count))
             row.gain:SetText(FlipRowText(e))
             row.roi:SetText(FlipROI(e))
             row:Show()
@@ -1595,6 +1608,7 @@ end
 
 -- flipMin: what an item must make each to be listed (Settings; user,
 -- 2026-11-05). quiet: the list redrawn for a new minimum, nothing to announce
+local AH_OVER_SURE = 1.25
 local function RankFlips(listings, quiet)
     flipList = {}
     flipBuy = nil
@@ -1629,6 +1643,17 @@ local function RankFlips(listings, quiet)
             table.insert(flipList, e)
         end
     end
+    -- Worth more at your own AH (NeutralFlips.lua): only when that beats a
+    -- vendor or disenchanting by a quarter, as those are surer
+    have = {}
+    for _, e in ipairs(flipList) do have[e.itemID] = e end
+    for _, e in ipairs(addon:NeutralFlips(listings, bidOnly)) do
+        local sure = have[e.itemID]
+        if not sure or e.gain >= sure.gain * AH_OVER_SURE then
+            if sure then DropFlip(sure) end
+            table.insert(flipList, e)
+        end
+    end
     table.sort(flipList, function(a, b) return a.gain > b.gain end)
     -- A row's variants, cheapest first: the AH searches each on its own
     for _, e in ipairs(flipList) do
@@ -1650,7 +1675,8 @@ local function RankFlips(listings, quiet)
         C_Timer.After(FLIP_FRESH + 1, function() ShowFlips() end)
     end
     if #flipList > 0 and not quiet then
-        addon:Notify("info", DisenchantsToo() and "Goldsmith: %d items on the AH under vendor or disenchant value, about %s to make."
+        addon:Notify("info", addon:Setting("neutralFlips") and neutralAH and "Goldsmith: %d items on the AH under value, about %s to make."
+            or DisenchantsToo() and "Goldsmith: %d items on the AH under vendor or disenchant value, about %s to make."
             or "Goldsmith: %d items on the AH under vendor price, about %s to make.", #flipList, addon:FormatMoney(total))
     end
     ShowFlips()

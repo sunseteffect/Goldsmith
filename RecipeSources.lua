@@ -17,7 +17,18 @@ local addon = _G.Goldsmith or {}
 -- [recipeID] = { yellow, grey } } }
 
 local EMPTY = { recipes = {}, items = {}, npcs = {}, quests = {} }
-local function Data() return addon.isForever and GoldsmithRecipeData or EMPTY end
+-- Loaded the first time it's needed (LoadOnDemand), so it takes no memory
+-- in retail or for someone who never looks at a recipe
+local asked = false
+local function Data()
+    if not addon.isForever then return EMPTY end
+    if not GoldsmithRecipeData and not asked then
+        asked = true
+        local load = C_AddOns and C_AddOns.LoadAddOn or LoadAddOn
+        if load then pcall(load, "GoldsmithRecipes") end
+    end
+    return GoldsmithRecipeData or EMPTY
+end
 local Money = function(c) return addon:FormatMoney(c or 0) end
 
 -- Places

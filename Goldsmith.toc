@@ -3,7 +3,7 @@
 ## Notes: Crafting profitability analyzer
 ## Author: sunseteffect
 ## SavedVariables: GoldsmithDB
-## OptionalDeps: Auctionator, TradeSkillMaster, GoldsmithData, GoldsmithRecipes
+## OptionalDeps: Auctionator, TradeSkillMaster, GoldsmithData
 ## Version: 2.11.2-beta
 ## IconTexture: Interface\AddOns\Goldsmith\Media\Logo
 ## AddonCompartmentFunc: Goldsmith_OnAddonCompartmentClick
@@ -42,6 +42,7 @@ DisenchantData.lua
 Disenchant.lua
 DisenchantValue.lua
 DisenchantBuy.lua
+NeutralFlips.lua
 DisenchantCraft.lua
 DisenchantPanel.lua
 Vendor.lua

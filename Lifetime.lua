@@ -69,7 +69,8 @@ end
 --
 -- agg = { sales, units, revenue, costed (sales with a cost), costedRevenue,
 -- cost, wins, ahCut, refunds, purchases, bought, spent, posts, posted,
--- deposits, flips, flipProfit (AH buys sold to a vendor), trades, tradeProfit, first, byProf / byChar = { [key] = { sales, revenue,
+-- deposits, flips, flipProfit (AH buys sold to a vendor), trades, tradeProfit,
+-- resales, resaleProfit, resaleDeposits (AH buys sold on an AH), first, byProf / byChar = { [key] = { sales, revenue,
 -- costedRevenue, cost, deposits } }, byItem = { [name] = { sales, units,
 -- revenue, profit } }, days = { [YYYY-MM-DD] = profit }, best, worst
 -- (sales by profit), biggest (by gold), priciest (by gold each),
@@ -94,6 +95,26 @@ local function Record(e, extra)
                 char = e.character }
     for k, v in pairs(extra) do r[k] = v end
     return r
+end
+
+-- Bought and sold again (user, 2026-11-25: pearls bought at Booty Bay and
+-- sold on the Horde AH counted in From crafts and gathering): one of your characters
+-- bought the item on the AH before this sale or post. A post counts only
+-- for items you don't craft; a sale only when its cost is what you paid.
+local function BoughtBefore(e)
+    local list = e.item and addon.ledger:index().purchases[e.item]
+    for _, p in ipairs(list or {}) do
+        if (p.timestamp or 0) > (e.timestamp or 0) then break end
+        if not p.trade then return true end
+    end
+    return false
+end
+local function Resold(e)
+    if e.type == "REVENUE" then
+        return not e.vendor and not e.trade and e.costSource == "paid" and BoughtBefore(e)
+    end
+    if e.kind ~= "DEPOSIT" or not BoughtBefore(e) then return false end
+    return not ((e.itemID and GoldsmithDB.craftLots[e.itemID]) or addon:GetCraftLotsByName(e.item))
 end
 
 local function Accumulate(agg, e, estimateCost)
@@ -130,6 +151,7 @@ local function Accumulate(agg, e, estimateCost)
             local profit = gold - cost
             if e.vendor then agg.flips, agg.flipProfit = (agg.flips or 0) + 1, (agg.flipProfit or 0) + profit end
             if e.trade then agg.trades, agg.tradeProfit = (agg.trades or 0) + 1, (agg.tradeProfit or 0) + profit end
+            if Resold(e) then agg.resales, agg.resaleProfit = (agg.resales or 0) + 1, (agg.resaleProfit or 0) + profit end
             agg.costed, agg.costedRevenue, agg.cost = agg.costed + 1, agg.costedRevenue + gold, agg.cost + cost
             prof.costedRevenue, prof.cost = prof.costedRevenue + gold, prof.cost + cost
             char.costedRevenue, char.cost = char.costedRevenue + gold, char.cost + cost
@@ -143,6 +165,7 @@ local function Accumulate(agg, e, estimateCost)
         agg.posts, agg.posted, agg.deposits = agg.posts + 1, agg.posted + qty, agg.deposits + gold
         prof.deposits, char.deposits = prof.deposits + gold, char.deposits + gold
         agg.days[day] = (agg.days[day] or 0) - gold
+        if Resold(e) then agg.resaleDeposits = (agg.resaleDeposits or 0) + gold end
     elseif not e.trade then
         -- (Items got in a trade spent no gold)
         agg.purchases, agg.bought, agg.spent = agg.purchases + 1, agg.bought + qty, agg.spent + gold
@@ -151,7 +174,8 @@ local function Accumulate(agg, e, estimateCost)
 end
 
 local SUMS = { "sales", "units", "revenue", "costed", "costedRevenue", "cost", "wins", "ahCut", "refunds",
-               "purchases", "bought", "spent", "posts", "posted", "deposits", "flips", "flipProfit", "trades", "tradeProfit" }
+               "purchases", "bought", "spent", "posts", "posted", "deposits", "flips", "flipProfit", "trades", "tradeProfit",
+               "resales", "resaleProfit", "resaleDeposits" }
 local GROUP_SUMS = { "sales", "revenue", "costedRevenue", "cost", "deposits" }
 local ITEM_SUMS = { "sales", "units", "revenue", "profit" }
 

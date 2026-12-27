@@ -110,7 +110,8 @@ end
 function addon:SetSetting(key, value)
     GoldsmithDB.settings = GoldsmithDB.settings or {}
     GoldsmithDB.settings[key] = value
-    if (key == "flipMin" or key == "disenchantReturn" or key == "disenchantEach" or key == "salvager") and addon.RefreshFlips then addon:RefreshFlips() end
+    if (key == "flipMin" or key == "disenchantReturn" or key == "disenchantEach" or key == "salvager"
+        or key == "neutralFlips") and addon.RefreshFlips then addon:RefreshFlips() end
     -- Crafts are priced at their disenchant value (DisenchantCraft.lua)
     if (key == "salvager" or key == "disenchantEverywhere") and addon.DataChanged then addon:DataChanged() end
     if addon.Refresh then addon.Refresh() end
@@ -867,7 +868,7 @@ local function BuildMinLine(forever)
     if forever then DEFAULTS.tradeRep = true end
     -- The neutral AH's prices in plans: off unless you want the trip
     -- (user, 2026-12-27: "some people wouldn't want to hassle with that")
-    if forever then DEFAULTS.neutralMaterials = false end
+    if forever then DEFAULTS.neutralMaterials, DEFAULTS.neutralFlips = false, false end
     -- Disenchanting (DisenchantValue.lua): count an Arcane Salvager (on by
     -- itself once you use one), and show values on every character
     if forever then DEFAULTS.salvager, DEFAULTS.disenchantEverywhere = false, true end
@@ -1061,6 +1062,12 @@ local HELP = {
         "A character parked at the neutral AH can buy for your crafters: Buy next for every character's queue, then mail it.",
         "Off: only your faction's AH.",
     },
+    neutralFlips = {
+        "Flips from the neutral AH",
+        "On: at the neutral AH (Booty Bay), the buy list also shows what sells for more at your faction's AH, marked AH. Scan your faction's AH first (its scan counts for 2 days), then the neutral one.",
+        "It lists a few at a time, only items that sell, at your AH's lowest price after its cut. Prices can move before yours sell.",
+        "Off: only what a vendor or disenchanting pays for.",
+    },
     buyOver = {
         "Buy without asking",
         "How much more than the plan Buy next pays without a second click. Up to 2% more: buys when the extra is under 2% of the item's cost or under 2% of the queue's profit.",
@@ -1173,6 +1180,7 @@ if addon.isForever then
         if page.key == "prices" then table.insert(page.rows, "disenchantEach") end
         if page.key == "display" then table.insert(page.rows, "tradeRep") end
         if page.key == "buying" then table.insert(page.rows, 2, "neutralMaterials") end
+        if page.key == "buying" then table.insert(page.rows, 3, "neutralFlips") end
         if page.key == "suggestions" then table.insert(page.rows, "salvager") end
         if page.key == "display" then table.insert(page.rows, "disenchantEverywhere") end
     end
@@ -1605,6 +1613,8 @@ function addon:CreateSettingsPanel(parent)
             if addon.DataChanged then addon:DataChanged() end
             if addon.RefreshWindow then addon.RefreshWindow() end
         end)
+    rows.neutralFlips = ToggleRow(content, panel, "neutralFlips", "Flips from the neutral AH",
+        "Its buy list also shows what sells for more at your faction's AH.")
     rows.buyOver = ChoiceRow(content, panel, "buyOver", "Buy without asking", "How much over the plan Buy next pays without a second click.")
     -- This character's, not saved with the rest (no default)
     local who = UnitName and UnitName("player") or "this character"

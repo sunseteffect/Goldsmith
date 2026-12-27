@@ -48,11 +48,11 @@ local function Disenchants(itemID, quality)
 end
 
 -- What one is worth disenchanted when that's what to do with it, else nil:
--- not kept, nor bought to sell to a vendor; bought to disenchant always is
+-- not kept, nor bought to sell to a vendor or on the AH; bought to disenchant always is
 local function Worth(itemID, quality, bound)
     if not Disenchants(itemID, quality) or addon:IsKept(itemID) then return nil end
     local boughtFor = addon:BoughtFor(itemID)
-    if boughtFor == "vendor" then return nil end
+    if boughtFor == "vendor" or boughtFor == "ah" then return nil end
     local out = addon:BestWayOut(itemID, bound)
     return (out.best == "disenchant" or boughtFor == "disenchant") and out.de or nil
 end

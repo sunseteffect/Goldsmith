@@ -125,6 +125,8 @@ function addon:AddWayOutTooltipLines(tooltip, data, short)
     if not addon.isForever or tooltip ~= GameTooltip then return end
     local itemID = data.id
     local boughtFor = addon:BoughtFor(itemID)
+    -- A material bought to resell: only that, no other ways out
+    if boughtFor == "ah" and not addon:IsGear(itemID) then short = true end
     if not boughtFor and not addon:IsGear(itemID) and not addon:ItemDisenchantOdds(itemID) then return end
     local bound = false
     for _, line in ipairs(data.lines or {}) do
@@ -136,8 +138,9 @@ function addon:AddWayOutTooltipLines(tooltip, data, short)
     local can = who ~= nil and (who == me or (not bound and addon:Setting("disenchantEverywhere") ~= false))
     local out = addon:BestWayOut(itemID, bound, can)
     -- Bought from the AH panel's list: for that, whatever's best now
-    if (boughtFor == "disenchant" and out.de) or (boughtFor == "vendor" and out.vendor) then
-        out.best, out.value = boughtFor, boughtFor == "vendor" and out.vendor or out.de
+    local worth = boughtFor and ({ disenchant = out.de, vendor = out.vendor, ah = out.ahAny })[boughtFor]
+    if worth then
+        out.best, out.value = boughtFor, worth
     else
         boughtFor = nil
     end

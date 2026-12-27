@@ -26,12 +26,16 @@ local recipe = { recipeID = 990001, name = "Bench Fish", profession = "Cooking",
 local trained = { recipeID = 990002, name = "Bench Axe", profession = "Blacksmithing" }
 
 GoldsmithRecipeData = nil
+local loads = {}
+C_AddOns = C_AddOns or {}
+C_AddOns.LoadAddOn = function(name) table.insert(loads, name) end
 local t = Tip()
 bench.Check("no data addon: says nothing", not addon:RecipeWhereToLearn(t, recipe, false) and #t.lines == 0)
 bench.Check("nor for a Forever recipe", not addon:RecipeWhereToLearn(t, { recipeID = 1249064 }, false) and #t.lines == 0)
 bench.Equal("nor after the name", addon:RecipeSourceShort(recipe), nil)
 bench.Check("nothing to pin", not addon:CanPinRecipe(recipe))
 bench.Equal("skill: the guess", (addon:SkillNeeded({ unlearned = true, recipe = recipe })), "~240")
+bench.Equal("the data addon asked for once", table.concat(loads, " "), "GoldsmithRecipes")
 
 GoldsmithRecipeData = {
     recipes = { [990001] = { items = { 1 } }, [990002] = { skill = 110, trainers = { { 11, 500 }, { 12, 400 } } } },

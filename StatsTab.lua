@@ -102,11 +102,14 @@ local function MoneyRows(s)
     local a = s.agg
     local flips = a.flipProfit or 0
     local trades = a.tradeProfit or 0
-    local fromAH = s.salesProfit - flips - trades
+    -- AH buys sold on an AH again, less their deposits
+    local resold = (a.resaleProfit or 0) - (a.resaleDeposits or 0)
+    local fromAH = s.salesProfit - flips - trades - resold
     local rows = {
         { "Lifetime profit", Signed(s.profit), addon:MoneyColor(s.profit), tooltip = function(t)
             White(t, "Lifetime profit")
-            Pair(t, "From sales", Signed(fromAH))
+            Pair(t, "From crafts and gathering", Signed(fromAH))
+            if resold ~= 0 then Pair(t, "From reselling", Signed(resold)) end
             if flips ~= 0 then Pair(t, "From vendor flips", Signed(flips)) end
             if trades ~= 0 then Pair(t, "From trades", Signed(trades)) end
             Pair(t, "From players' crafting orders", Signed(s.orderProfit))
@@ -114,7 +117,10 @@ local function MoneyRows(s)
             Grey(t, "Orders: the commission, plus materials you kept, less your own materials.")
             addon:Explain(t, "Patron orders aren't in it: they're often taken at a loss on purpose, for knowledge. They're under Orders and gathering. Sales with no cost known aren't in it either.")
         end },
-        { "From sales", Signed(fromAH), addon:MoneyColor(fromAH) },
+        { "From crafts and gathering", Signed(fromAH), addon:MoneyColor(fromAH), tooltip = function(t)
+            White(t, "From crafts and gathering")
+            Grey(t, "Sales of what you crafted, gathered or looted, less what it cost you and AH deposits.")
+        end },
         { "From players' orders", Signed(s.orderProfit), addon:MoneyColor(s.orderProfit) },
         { "Sales after the AH cut", Money(a.revenue), "text" },
         { "What the sold items cost you", Money(a.cost), "text" },
@@ -153,23 +159,31 @@ local function MoneyRows(s)
         { "Biggest purchase", a.bigPurchase and Money(a.bigPurchase.gold) or "-", "text",
           tooltip = SaleTooltip("Biggest purchase", a.bigPurchase, "Paid") },
     }
-    -- AH buys sold to a vendor, after From sales and From players' orders
+    -- After From crafts and gathering and From players' orders: AH buys sold on an AH
+    -- again, AH buys sold to a vendor, sales in the trade window
+    local more = {}
+    if resold ~= 0 or (a.resales or 0) > 0 then
+        more[#more + 1] = { "From reselling", Signed(resold), addon:MoneyColor(resold), tooltip = function(t)
+            White(t, "From reselling")
+            Pair(t, "Sales", Count(a.resales or 0))
+            Grey(t, "Items you bought on an AH and sold on one, less what you paid and their AH deposits.")
+        end }
+    end
     if addon.isForever or (a.flips or 0) > 0 then
-        table.insert(rows, 4, { "From vendor flips", Signed(flips), addon:MoneyColor(flips), tooltip = function(t)
+        more[#more + 1] = { "From vendor flips", Signed(flips), addon:MoneyColor(flips), tooltip = function(t)
             White(t, "From vendor flips")
             Pair(t, "Flips", Count(a.flips or 0))
             Grey(t, "What vendors paid for items you bought on the AH, less what you paid.")
-        end })
+        end }
     end
-    -- Sold in the trade window, after the rows above
     if addon.isForever or (a.trades or 0) > 0 then
-        local at = rows[4][1] == "From vendor flips" and 5 or 4
-        table.insert(rows, at, { "From trades", Signed(trades), addon:MoneyColor(trades), tooltip = function(t)
+        more[#more + 1] = { "From trades", Signed(trades), addon:MoneyColor(trades), tooltip = function(t)
             White(t, "From trades")
             Pair(t, "Sales", Count(a.trades or 0))
             Grey(t, "What players paid in the trade window, less what the items cost you. No AH cut.")
-        end })
+        end }
     end
+    for i, row in ipairs(more) do table.insert(rows, 3 + i, row) end
     return rows
 end
 
@@ -502,8 +516,9 @@ local FOREVER_HIDDEN = {
     ["Resourcefulness procs"] = true, ["Ingenuity procs"] = true, ["Concentration spent"] = true,
     ["First crafts"] = true, ["Players' orders filled"] = true, ["Patron orders filled"] = true,
     ["Biggest tip"] = true, ["Boxes opened"] = true, ["Milling and salvage runs"] = true,
-    -- No orders, so lifetime profit is all from sales
-    ["From sales"] = true, ["From players' orders"] = true,
+    -- No orders (crafts and gathering stays: reselling, flips and trades
+    -- are beside it)
+    ["From players' orders"] = true,
 }
 local function ForeverRows(rows)
     if not addon.isForever then return rows end

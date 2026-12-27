@@ -48,6 +48,8 @@ function addon:DisenchantDB()
         GoldsmithDB.settings = GoldsmithDB.settings or {}
         local s = GoldsmithDB.settings
         if s.salvager == nil then s.salvager = lab.salvager end
+        -- The lab's Booty Bay list was used: on in the buy list too
+        if s.neutralFlips == nil and lab.betweenAH then s.neutralFlips = true end
         for id in pairs(lab.deKeep or {}) do addon:SetKept(id, C_Item.GetItemNameByID(id) or ("item " .. id), true) end
         db.salvagerSaid = db.salvagerSaid or lab.salvagerSaid
         if lab.deHeld then
