@@ -49,6 +49,10 @@ function addon:DisenchantDB()
         local s = GoldsmithDB.settings
         if s.salvager == nil then s.salvager = lab.salvager end
         if s.disenchantEverywhere == nil and lab.deBuyHere then s.disenchantEverywhere = false end
+        if s.disenchantEach == nil then s.disenchantEach = lab.deMinEach end
+        if s.disenchantReturn == nil then s.disenchantReturn = lab.deReturn or 5 end
+        GoldsmithDB.boughtFor = GoldsmithDB.boughtFor or GoldsmithDB.labBoughtFor
+        GoldsmithDB.labBoughtFor = nil
     end
     return db
 end

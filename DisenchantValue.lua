@@ -64,8 +64,9 @@ end
 -- most first, unpriced, unproven } or nil when it can't be disenchanted.
 -- swing: how far one disenchant lands from the average (standard
 -- deviation). It gives one of the materials, a count even across its range.
--- salvager: count one or not (default: the setting).
-function addon:DisenchantValue(itemID, salvager)
+-- salvager: count one or not (default: the setting). materials: a table that
+-- keeps their prices, for working out many items at once.
+function addon:DisenchantValue(itemID, salvager, materials)
     if not (addon.isForever and itemID and GoldsmithDB) then return nil end
     if salvager == nil then salvager = addon:Setting("salvager") == true end
     local odds, _, _, unproven = addon:ItemDisenchantOdds(itemID)
@@ -76,7 +77,12 @@ function addon:DisenchantValue(itemID, salvager)
         local id, chance, least, most = o[1], o[2], o[3], o[4]
         local extra = salvager and not NO_EXTRA[id] and SALVAGER_EXTRA or 0
         local mean, n = (least + most) / 2 + extra, most - least + 1
-        local each, slow = addon:DisenchantMaterialValue(id)
+        local known = materials and materials[id]
+        if not known then
+            known = { addon:DisenchantMaterialValue(id) }
+            if materials then materials[id] = known end
+        end
+        local each, slow = known[1], known[2]
         if not each then out.unpriced = true end
         each = each or 0
         total = total + chance * mean * each
@@ -118,7 +124,8 @@ local GREEN = { 0.37, 0.81, 0.48 }
 function addon:AddWayOutTooltipLines(tooltip, data, short)
     if not addon.isForever or tooltip ~= GameTooltip then return end
     local itemID = data.id
-    if not addon:IsGear(itemID) and not addon:ItemDisenchantOdds(itemID) then return end
+    local boughtFor = addon:BoughtFor(itemID)
+    if not boughtFor and not addon:IsGear(itemID) and not addon:ItemDisenchantOdds(itemID) then return end
     local bound = false
     for _, line in ipairs(data.lines or {}) do
         if line.leftText == ITEM_SOULBOUND then bound = true break end
@@ -128,6 +135,12 @@ function addon:AddWayOutTooltipLines(tooltip, data, short)
     -- it can't be mailed to, or values only wanted on the enchanter
     local can = who ~= nil and (who == me or (not bound and addon:Setting("disenchantEverywhere") ~= false))
     local out = addon:BestWayOut(itemID, bound, can)
+    -- Bought from the AH panel's list: for that, whatever's best now
+    if (boughtFor == "disenchant" and out.de) or (boughtFor == "vendor" and out.vendor) then
+        out.best, out.value = boughtFor, boughtFor == "vendor" and out.vendor or out.de
+    else
+        boughtFor = nil
+    end
     -- Soulbound, for a vendor only: the game shows that price already
     if not out.best or (bound and not out.de) then return end
     local about = "~" .. Money(out.de or 0) .. (out.detail and out.detail.unpriced and "+" or "")
@@ -141,6 +154,7 @@ function addon:AddWayOutTooltipLines(tooltip, data, short)
             label = string.format("%s (%s)", label, addon:ClassColoredChar(who, who:match("^([^%s-]+)") or who))
         end
     end
+    if boughtFor then label = "bought: " .. label end
     addon:TooltipLine(tooltip, label, amount, GREEN[1], GREEN[2], GREEN[3], 1, 0.82, 0)
     if short then return end
     local more = {}

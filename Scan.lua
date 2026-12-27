@@ -1100,12 +1100,26 @@ local function FlipWarn(msg, ...)
     addon:Alert("stop")
 end
 
+local FlipGainFor
 local function FlipRowText(e)
     if flipBuy and flipBuy.entry == e then
         if flipBuy.stage == "loading" then return "Loading..." end
         return "Buy " .. addon:FormatMoney(flipBuy.price)
     end
     return "+" .. addon:FormatMoney(e.gain)
+end
+
+-- Its return on the price, beside the gold (user, 2026-12-27: takes a lower
+-- ROI on high-tier items, so the list goes by gold and shows both)
+local function FlipROI(e)
+    if (flipBuy and flipBuy.entry == e) or (e.cost or 0) <= 0 then return "" end
+    local roi = math.floor(e.gain / e.cost * 100 + 0.5)
+    return roi > 999 and ">999%" or roi .. "%"
+end
+
+-- Someone here can disenchant: the list has gear for that too
+local function DisenchantsToo()
+    return addon.isForever and addon:Disenchanter() ~= nil
 end
 
 local function FlipName(e) return C_Item.GetItemNameByID(e.itemID) or ("item " .. e.itemID) end
@@ -1132,8 +1146,10 @@ local function FlipIsCommodity(itemID)
     return ok and kinds and kinds.Commodity ~= nil and status == kinds.Commodity
 end
 
--- The cheapest listing you can buy: { auctionID, price (all of it), unit },
--- or nil and why: "bid" (listed with a bid only, no buyout), "own" or nil
+-- The cheapest listing you can buy: { auctionID, price (all of it), unit,
+-- units }, or nil and why: "bid" (listed with a bid only, no buyout), "own"
+-- or nil. Ones bought from this row already (e.boughtIDs) are passed over:
+-- the results can still show them for a moment.
 local function CheapestListing(e)
     local key = FlipKey(e)
     if not key then return nil end
@@ -1145,10 +1161,11 @@ local function CheapestListing(e)
             why = why or "own"
         elseif okR and type(r) == "table" and (r.buyoutAmount or 0) <= 0 then
             why = "bid"
-        elseif okR and type(r) == "table" and r.auctionID then
-            local unit = r.buyoutAmount / addon:AuctionQuantity(r, e.itemID)
+        elseif okR and type(r) == "table" and r.auctionID and not (e.boughtIDs and e.boughtIDs[r.auctionID]) then
+            local units = addon:AuctionQuantity(r, e.itemID)
+            local unit = r.buyoutAmount / units
             if not best or unit < best.unit then
-                best = { auctionID = r.auctionID, price = r.buyoutAmount, unit = unit }
+                best = { auctionID = r.auctionID, price = r.buyoutAmount, unit = unit, units = units }
             end
         end
     end
@@ -1189,37 +1206,180 @@ end
 -- while the item's lowest price is still that bid.
 local bidOnly = {}
 
+-- A search sent while the AH isn't taking them is dropped without a word:
+-- right after a purchase it isn't, so buying down a row searched again,
+-- got nothing back and said "No more Twilight Gloves left" while there
+-- were (user, 2026-11-29: "if i scan again the item comes back and i can
+-- buy it"). Waits until the AH takes searches (up to 10 s), then sends.
+-- sent(): called once it's sent
+local FLIP_SORTS = { { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }
+local function SearchWhenReady(key, sent, tries)
+    tries = tries or 0
+    local ok, ready = pcall(C_AuctionHouse.IsThrottledMessageSystemReady)
+    if ok and ready == false and tries < 40 then
+        C_Timer.After(0.25, function() SearchWhenReady(key, sent, tries + 1) end)
+        return
+    end
+    C_AuctionHouse.SendSearchQuery(key, FLIP_SORTS, true)
+    if sent then sent() end
+end
+
+-- A row holds every variant the scan saw under value (of the Falcon, of the
+-- Prophet, ...), and the AH searches each on its own: when one runs out or
+-- costs too much, the next is searched (user, 2026-11-29: "i went to buy
+-- all five ebonclaw rever. it bought one then it dropped from the list").
+-- False when there's no other variant to try.
+local NextVariant, LookUpVariants
 local function FlipResults(key)
     local buy = flipBuy
-    if not buy or buy.stage ~= "loading" then return end
+    if not buy or buy.stage ~= "loading" or buy.lookup then return end
     local e = buy.entry
     if type(key) == "table" and key.itemID ~= e.itemID then return end
+    -- Another variant's results aren't this one's answer: they share the
+    -- item ID, and the AH refreshes the one just bought from after the
+    -- purchase. Taken for the next variant's (not loaded yet), the row was
+    -- called done with the Ricochet Blunderbuss of the Wolf still there
+    -- (user, 2026-11-30)
+    local want = e.key
+    if type(key) == "table" and type(want) == "table" then
+        for _, field in ipairs({ "itemSuffix", "itemLevel" }) do
+            if key[field] ~= nil and want[field] ~= nil and key[field] ~= want[field] then return end
+        end
+    end
     local name, listing, why = FlipName(e), CheapestListing(e)
-    local minimum = addon:Setting("flipMin") or 0
-    if not listing and why == "bid" then
+    local minimum = e.exit == "disenchant" and 0 or addon:Setting("flipMin") or 0
+    local tooDear = listing and (listing.unit >= e.sell or e.sell - listing.unit < minimum or (e.limit and listing.unit > e.limit))
+    local spent = not listing and why == nil and (not e.boughtIDs or buy.searchedAgain)
+    if (spent or tooDear) and NextVariant(e, buy) then
+        return
+    elseif not listing and why == "bid" then
         bidOnly[e.itemID] = e.low
         FlipWarn("%s is bid only, with no buyout to buy. Taken off the list", name)
         DropFlip(e)
     elseif not listing and why == "own" then
         FlipWarn("%s is your own listing. Taken off the list", name)
         DropFlip(e)
+    elseif not listing and e.boughtIDs and not buy.searchedAgain then
+        -- Bought down the row: the results may be refreshing after the
+        -- purchase. Search once more before calling it done.
+        buy.searchedAgain = true
+        local searchKey = FlipKey(e)
+        local function Wait()
+            C_Timer.After(FLIP_LOAD_SECONDS, function() if flipBuy == buy and buy.stage == "loading" then FlipResults() end end)
+        end
+        if searchKey then SearchWhenReady(searchKey, Wait) else Wait() end
+    elseif not listing and e.boughtIDs then
+        -- Bought down the row: the rest went meanwhile
+        addon:Notify("info", "No more %s left at that price", name)
+        DropFlip(e)
+    elseif not listing and LookUpVariants(e, buy) then
+        return
     elseif not listing then
         FlipWarn("%s sold or was taken down. Taken off the list", name)
         DropFlip(e)
-    elseif listing.unit >= e.sell or e.sell - listing.unit < minimum then
-        FlipWarn("%s is now %s each, under your minimum", name, addon:FormatMoney(listing.unit))
+    elseif tooDear then
+        if e.boughtIDs then
+            -- The next one up costs too much: the row is done
+            addon:Notify("info", "No more %s under value: the next is %s", name, addon:FormatMoney(listing.unit))
+        else
+            FlipWarn("%s is now %s each, under your minimum", name, addon:FormatMoney(listing.unit))
+        end
         DropFlip(e)
     else
-        if math.floor(listing.unit + 0.5) ~= math.floor(e.low + 0.5) then
+        -- Buying down the row, each next one costs a bit more: no warning
+        if e.boughtIDs then
+            e.low = listing.unit
+        elseif math.floor(listing.unit + 0.5) ~= math.floor(e.low + 0.5) then
             FlipWarn("%s is now %s each, was %s. Still makes %s each. Click to buy", name,
                 addon:FormatMoney(listing.unit), addon:FormatMoney(e.low), addon:FormatMoney(e.sell - listing.unit))
             e.low = listing.unit
         end
         buy.stage, buy.auctionID, buy.price, buy.unit = "ready", listing.auctionID, listing.price, listing.unit
+        buy.units = listing.units
     end
     ShowFlips()
 end
 
+NextVariant = function(e, buy)
+    local nextKey = e.keys and e.keys[(e.keyAt or 1) + 1]
+    if not nextKey then return false end
+    e.keyAt, e.key = (e.keyAt or 1) + 1, nextKey
+    -- Its results: one more search if they come back empty, as for the first
+    buy.searchedAgain = nil
+    e.boughtIDs = e.boughtIDs or {}
+    SearchWhenReady(nextKey, function()
+        C_Timer.After(FLIP_LOAD_SECONDS, function() if flipBuy == buy and buy.stage == "loading" then FlipResults() end end)
+    end)
+    ShowFlips()
+    return true
+end
+
+-- A full scan's rows have no variant: it lists the item ID only, and the
+-- AH's search for the plain item finds none of its variants. High
+-- Councillor's Boots said "sold or was taken down" with the of the Owl and
+-- of the Elder still listed (user, 2026-12-09). The AH's search by name
+-- lists each variant with its own key: those are searched in turn, as a
+-- page scan's are. False when there's nothing to look up.
+local function VariantsFound(buy)
+    if flipBuy ~= buy or not buy.lookup then return end
+    buy.lookup = nil
+    local e = buy.entry
+    local ok, results = pcall(C_AuctionHouse.GetBrowseResults)
+    local found, seen = {}, {}
+    for _, r in ipairs(ok and type(results) == "table" and results or {}) do
+        local k = r.itemKey
+        if type(k) == "table" and k.itemID == e.itemID and type(r.minPrice) == "number" and r.minPrice > 0 then
+            local id = (k.itemLevel or 0) .. ":" .. (k.itemSuffix or 0)
+            if not seen[id] then
+                seen[id] = true
+                table.insert(found, { k, r.minPrice })
+            end
+        end
+    end
+    if #found == 0 then
+        FlipWarn("%s sold or was taken down. Taken off the list", FlipName(e))
+        DropFlip(e)
+        ShowFlips()
+        return
+    end
+    table.sort(found, function(a, b) return a[2] < b[2] end)
+    e.keys, e.keyAt = {}, 1
+    for _, v in ipairs(found) do table.insert(e.keys, v[1]) end
+    e.key = e.keys[1]
+    buy.searchedAgain = nil
+    SearchWhenReady(e.key, function()
+        C_Timer.After(FLIP_LOAD_SECONDS, function() if flipBuy == buy and buy.stage == "loading" then FlipResults() end end)
+    end)
+    ShowFlips()
+end
+
+LookUpVariants = function(e, buy)
+    local name = C_Item.GetItemNameByID(e.itemID)
+    -- Not during a scan: a search by name would replace its pages
+    if e.lookedUp or e.keys or run or not name or not C_AuctionHouse.SendBrowseQuery then return false end
+    e.lookedUp, buy.lookup = true, true
+    local query = { searchString = name, minLevel = 0, maxLevel = 0, filters = {}, itemClassFilters = {}, sorts = FLIP_SORTS }
+    local function Send(tries)
+        if flipBuy ~= buy or not buy.lookup then return end
+        local okT, ready = pcall(C_AuctionHouse.IsThrottledMessageSystemReady)
+        if okT and ready == false and tries < 40 then
+            C_Timer.After(0.25, function() Send(tries + 1) end)
+            return
+        end
+        pcall(C_AuctionHouse.SendBrowseQuery, query)
+        -- Read them even with no event (Forever can skip it)
+        C_Timer.After(FLIP_LOAD_SECONDS, function() VariantsFound(buy) end)
+    end
+    Send(0)
+    return true
+end
+
+-- After a buy the row stays while the scan saw more (user, 2026-11-29: "i
+-- want to buy all these durable belts. if i click it it buys one then goes
+-- away from the list"): the next cheapest is made ready from the results
+-- already loaded, so each click buys one more. A purchase needs a click of
+-- its own, so one each is the quickest the game allows.
+local NEXT_WAIT = 0.5
 local function BuyFlip(e)
     local buy = flipBuy
     local listing = CheapestListing(e)
@@ -1228,10 +1388,33 @@ local function BuyFlip(e)
         FlipWarn("%s changed just now. Click to check it again", FlipName(e))
     elseif GetMoney() < buy.price then
         FlipWarn("Not enough gold for %s", FlipName(e))
+    elseif (function()
+        local ok, ready = pcall(C_AuctionHouse.IsThrottledMessageSystemReady)
+        return ok and ready == false
+    end)() then
+        -- Still busy with the last buy: a buy sent now can be turned down
+        -- (user, 2026-11-29: buying down rows fast). Nothing sent; the row
+        -- stays ready for the next click.
+        addon:Notify("info", "The AH is busy with your last buy. Click again in a moment")
     else
         -- Core.lua records it and says so in chat
+        addon:NoteBuyFor(e)
         C_AuctionHouse.PlaceBid(buy.auctionID, buy.price)
-        DropFlip(e)
+        local units = buy.units or 1
+        e.count = e.count - units
+        if e.count > 0 then
+            e.boughtIDs = e.boughtIDs or {}
+            e.boughtIDs[buy.auctionID] = true
+            e.cost = math.max(e.cost - buy.price, 0)
+            e.gain = math.max(e.gain - (e.sell - buy.unit) * units, 0)
+            local nextBuy = { entry = e, stage = "loading" }
+            flipBuy = nextBuy
+            -- The results update as the purchase goes through; this covers
+            -- a results list that doesn't
+            C_Timer.After(NEXT_WAIT, function() if flipBuy == nextBuy then FlipResults() end end)
+        else
+            DropFlip(e)
+        end
     end
     ShowFlips()
 end
@@ -1241,6 +1424,8 @@ local function ClickFlip(e)
         if flipBuy.stage == "ready" then BuyFlip(e) end
         return
     end
+    -- What it's bought for: on its hover once bought (DisenchantBuy.lua)
+    addon:NoteBuyFor(e)
     if FlipIsCommodity(e.itemID) then return SearchItem(e.itemID) end
     local key = FlipKey(e)
     local okT, ready = pcall(C_AuctionHouse.IsThrottledMessageSystemReady)
@@ -1250,19 +1435,50 @@ local function ClickFlip(e)
     end
     local buy = { entry = e, stage = "loading" }
     flipBuy = buy
-    C_AuctionHouse.SendSearchQuery(key, { { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }, true)
+    C_AuctionHouse.SendSearchQuery(key, FLIP_SORTS, true)
     ShowFlips()
-    C_Timer.After(FLIP_LOAD_SECONDS, function()
-        if flipBuy == buy and buy.stage == "loading" then
-            flipBuy = nil
-            FlipWarn("%s didn't load. Click to try again", FlipName(e))
-            ShowFlips()
+    -- No answer in time (user, 2026-11-29: "Myrmidon's Cape didn't load",
+    -- right after a full scan): the results may be in anyway (no event
+    -- came), else ask once more by itself before giving up
+    local function Waited(again)
+        if flipBuy ~= buy or buy.stage ~= "loading" then return end
+        -- Looking up its variants: that has timers of its own
+        if e.lookedUp then return end
+        local ok, count = pcall(C_AuctionHouse.GetNumItemSearchResults, FlipKey(e) or key)
+        if ok and (count or 0) > 0 then return FlipResults() end
+        if again then
+            SearchWhenReady(FlipKey(e) or key, function() C_Timer.After(FLIP_LOAD_SECONDS, function() Waited(false) end) end)
+            return
         end
-    end)
+        flipBuy = nil
+        FlipWarn("%s didn't load: the AH may be busy after a scan. Click to try again", FlipName(e))
+        ShowFlips()
+    end
+    C_Timer.After(FLIP_LOAD_SECONDS, function() Waited(true) end)
+end
+
+-- What money makes spent on the best returns first: whole items while
+-- they fit, then a share of the next. An estimate, as each buy is one
+-- listing
+FlipGainFor = function(money)
+    local best = {}
+    for _, e in ipairs(flipList) do
+        if (e.cost or 0) > 0 then table.insert(best, e) end
+    end
+    table.sort(best, function(a, b) return a.gain / a.cost > b.gain / b.cost end)
+    local gain = 0
+    for _, e in ipairs(best) do
+        if money <= 0 then break end
+        local spend = math.min(money, e.cost)
+        gain = gain + e.gain * spend / e.cost
+        money = money - spend
+    end
+    return math.floor(gain + 0.5)
 end
 
 -- For the bench
 function addon:GetFlips() return flipList end
+function addon:FlipGainFor(money) return FlipGainFor(money) end
 function addon:ClickFlip(e) ClickFlip(e) end
 
 ShowFlips = function()
@@ -1281,8 +1497,10 @@ ShowFlips = function()
         flipFrame:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 0, -4)
         flipFrame.title = UI.Text(flipFrame, "label", "gold")
         flipFrame.title:SetPoint("TOPLEFT", 10, flipFrame.titleY)
-        flipFrame.title:SetText("BUY TO VENDOR")
         flipFrame.note = UI.Text(flipFrame, "small", "muted")
+        -- Several lines (cost, what your gold makes): UI.Text doesn't
+        -- wrap, which cut it to "...to make..." (user, 2026-11-29)
+        flipFrame.note:SetWordWrap(true)
         flipFrame.note:SetPoint("TOPLEFT", flipFrame.title, "BOTTOMLEFT", 0, -4)
         flipFrame.note:SetPoint("RIGHT", -10, 0)
         flipFrame.rows = {}
@@ -1294,49 +1512,83 @@ ShowFlips = function()
             row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
             row.name = UI.Text(row, "small", "text")
             row.name:SetPoint("LEFT", 0, 0)
-            row.name:SetPoint("RIGHT", -70, 0)
+            row.name:SetPoint("RIGHT", -108, 0)
             row.gain = UI.Text(row, "small", "profit", "RIGHT")
-            row.gain:SetPoint("RIGHT", 0, 0)
-            row:SetScript("OnClick", function(self) if self.entry then ClickFlip(self.entry) end end)
+            row.gain:SetPoint("RIGHT", -38, 0)
+            row.roi = UI.Text(row, "small", "muted", "RIGHT")
+            row.roi:SetPoint("RIGHT", 0, 0)
+            -- Shift-click: into the AH search, or chat, like a bag item
+            -- (user, 2026-11-26: "shift click the item in the list here to
+            -- bring it up in the AH search")
+            row:SetScript("OnClick", function(self)
+                if not self.entry then return end
+                if IsShiftKeyDown() and addon:ShiftClickItem(self.entry.itemID) then return end
+                ClickFlip(self.entry)
+            end)
             row:SetScript("OnEnter", function(self)
                 if not self.entry then return end
                 local e = self.entry
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                 GameTooltip:SetItemByID(e.itemID)
                 GameTooltip:AddLine(" ")
+                if e.exit == "disenchant" then
+                    addon:AddDisenchantFlipLines(GameTooltip, e, flipMethod == "pages")
+                    GameTooltip:AddLine("Click twice to buy the cheapest. Shift-click to search", 0.6, 0.6, 0.6)
+                    GameTooltip:Show()
+                    return
+                end
                 GameTooltip:AddLine(string.format("%s%d on the AH under vendor price", flipMethod == "pages" and "at least " or "", e.count), 1, 0.82, 0)
                 GameTooltip:AddDoubleLine("Cheapest", addon:FormatMoney(e.low) .. " each", 0.8, 0.8, 0.8, 1, 1, 1)
                 GameTooltip:AddDoubleLine("Vendor pays", addon:FormatMoney(e.sell) .. " each", 0.8, 0.8, 0.8, 1, 1, 1)
                 GameTooltip:AddDoubleLine("Buy them all", addon:FormatMoney(e.cost), 0.8, 0.8, 0.8, 1, 1, 1)
                 GameTooltip:AddDoubleLine("You make", addon:FormatMoney(e.gain), 0.8, 0.8, 0.8, 0.2, 1, 0.2)
-                GameTooltip:AddLine("Click twice to buy the cheapest", 0.6, 0.6, 0.6)
+                GameTooltip:AddLine("Click twice to buy the cheapest. Shift-click to search", 0.6, 0.6, 0.6)
                 GameTooltip:Show()
             end)
             row:SetScript("OnLeave", function() GameTooltip:Hide() end)
             flipFrame.rows[i] = row
         end
     end
-    local total = 0
-    for _, e in ipairs(flipList) do total = total + e.gain end
+    local both = DisenchantsToo()
+    flipFrame.title:SetText(both and "BUY UNDER VALUE" or "BUY TO VENDOR")
+    local total, cost = 0, 0
+    for _, e in ipairs(flipList) do total, cost = total + e.gain, cost + (e.cost or 0) end
     if #flipList == 0 then
-        flipFrame.note:SetText("Nothing under vendor price in the last scan.")
+        flipFrame.note:SetText(both and "Nothing under vendor or disenchant value in the last scan."
+            or "Nothing under vendor price in the last scan.")
     else
-        flipFrame.note:SetText(string.format("%d items, about %s to make", #flipList, addon:FormatMoney(total)))
+        -- What it all costs, and what your gold makes when it's short
+        -- (user, 2026-11-29: "how much would that even cost to buy all
+        -- those 80 items. i only have 1g92s")
+        -- With its ROI (user, 2026-12-20)
+        local roi = cost > 0 and string.format(" (%d%% ROI)", math.floor(total / cost * 100 + 0.5)) or ""
+        local text = string.format("%d items, about %s to make\nBuying all costs %s%s", #flipList,
+            addon:FormatMoney(total), addon:FormatMoney(cost), roi)
+        local money = GetMoney()
+        if money < cost then
+            text = text .. string.format("\nYour %s makes about %s", addon:FormatMoney(money), addon:FormatMoney(FlipGainFor(money)))
+        end
+        flipFrame.note:SetText(text)
     end
+    local top = 30 + math.ceil(flipFrame.note:GetStringHeight())
     local shown = math.min(#flipList, FLIP_ROWS)
     for i, row in ipairs(flipFrame.rows) do
         local e = flipList[i]
         row.entry, row.itemID = e, e and e.itemID
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 10, -top - (i - 1) * FLIP_ROW_HEIGHT)
+        row:SetPoint("RIGHT", -10, 0)
         if e then
-            local name = C_Item.GetItemNameByID(e.itemID) or ("item " .. e.itemID)
-            row.name:SetText(string.format("%s x%d", name, e.count))
+            -- DE: to disenchant, not for a vendor
+            row.name:SetText(string.format("%s%s x%d", e.exit == "disenchant" and "|cff9d7bffDE|r " or "", FlipName(e), e.count))
             row.gain:SetText(FlipRowText(e))
+            row.roi:SetText(FlipROI(e))
             row:Show()
         else
             row:Hide()
         end
     end
-    flipFrame:SetHeight(50 + shown * FLIP_ROW_HEIGHT)
+    flipFrame:SetHeight(top + 6 + shown * FLIP_ROW_HEIGHT)
     flipFrame:Show()
     if not GoldsmithDB.ui2.scanPanel then PlacePanel() end
 end
@@ -1360,12 +1612,37 @@ local function RankFlips(listings, quiet)
                     e.cost = e.cost + r[1] * r[2]
                     e.gain = e.gain + (sell - r[1]) * r[2]
                     if r[1] < e.low then e.low, e.key = r[1], r[3] end
+                    if r[3] then e.variants = e.variants or {}; table.insert(e.variants, { r[3], r[1] }) end
                 end
             end
             if e then e.cost, e.gain = math.floor(e.cost + 0.5), math.floor(e.gain + 0.5); table.insert(flipList, e) end
         end
     end
+    -- Gear under its disenchant value (DisenchantBuy.lua): one row an item,
+    -- for whichever makes more
+    local have = {}
+    for _, e in ipairs(flipList) do have[e.itemID] = e end
+    for _, e in ipairs(addon:DisenchantFlips(listings, bidOnly)) do
+        local vendor = have[e.itemID]
+        if not vendor or vendor.gain < e.gain then
+            if vendor then DropFlip(vendor) end
+            table.insert(flipList, e)
+        end
+    end
     table.sort(flipList, function(a, b) return a.gain > b.gain end)
+    -- A row's variants, cheapest first: the AH searches each on its own
+    for _, e in ipairs(flipList) do
+        if e.variants then
+            table.sort(e.variants, function(a, b) return a[2] < b[2] end)
+            e.keys, e.keyAt = {}, 1
+            local seen = {}
+            for _, v in ipairs(e.variants) do
+                local id = (v[1].itemLevel or 0) .. ":" .. (v[1].itemSuffix or 0)
+                if not seen[id] then seen[id] = true; table.insert(e.keys, v[1]) end
+            end
+            e.key, e.variants = e.keys[1], nil
+        end
+    end
     local total = 0
     for _, e in ipairs(flipList) do total = total + e.gain end
     if not quiet then
@@ -1373,7 +1650,8 @@ local function RankFlips(listings, quiet)
         C_Timer.After(FLIP_FRESH + 1, function() ShowFlips() end)
     end
     if #flipList > 0 and not quiet then
-        addon:Notify("info", "Goldsmith: %d items on the AH under vendor price, about %s to make.", #flipList, addon:FormatMoney(total))
+        addon:Notify("info", DisenchantsToo() and "Goldsmith: %d items on the AH under vendor or disenchant value, about %s to make."
+            or "Goldsmith: %d items on the AH under vendor price, about %s to make.", #flipList, addon:FormatMoney(total))
     end
     ShowFlips()
 end
@@ -1429,10 +1707,15 @@ local flipEvents = CreateFrame("Frame")
 flipEvents:RegisterEvent("AUCTION_HOUSE_SHOW")
 flipEvents:RegisterEvent("AUCTION_HOUSE_CLOSED")
 flipEvents:RegisterEvent("ITEM_SEARCH_RESULTS_UPDATED")
+flipEvents:RegisterEvent("ITEM_SEARCH_RESULTS_ADDED")
+flipEvents:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
 flipEvents:SetScript("OnEvent", function(_, event, key)
     if event == "AUCTION_HOUSE_CLOSED" then
         flipBuy = nil
-    elseif event == "ITEM_SEARCH_RESULTS_UPDATED" then
+    elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
+        -- A row's variants, looked up by name (LookUpVariants)
+        if flipBuy and flipBuy.lookup then VariantsFound(flipBuy) end
+    elseif event == "ITEM_SEARCH_RESULTS_UPDATED" or event == "ITEM_SEARCH_RESULTS_ADDED" then
         FlipResults(key)
     else
         C_Timer.After(0.2, function() if flipMethod then ShowFlips() end end)

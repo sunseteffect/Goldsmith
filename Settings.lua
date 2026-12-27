@@ -110,7 +110,7 @@ end
 function addon:SetSetting(key, value)
     GoldsmithDB.settings = GoldsmithDB.settings or {}
     GoldsmithDB.settings[key] = value
-    if key == "flipMin" and addon.RefreshFlips then addon:RefreshFlips() end
+    if (key == "flipMin" or key == "disenchantReturn" or key == "disenchantEach" or key == "salvager") and addon.RefreshFlips then addon:RefreshFlips() end
     if addon.Refresh then addon.Refresh() end
 end
 
@@ -815,6 +815,8 @@ local CHOICES = {
     heldDays = {},
     buyOver = {},
     flipMin = {},
+    disenchantReturn = {},
+    disenchantEach = {},
     buyFor = {
         { value = "me", label = "This character's queue" },
         { value = "all", label = "Every character's queue" },
@@ -867,6 +869,8 @@ local function BuildMinLine(forever)
     -- Disenchanting (DisenchantValue.lua): count an Arcane Salvager (on by
     -- itself once you use one), and show values on every character
     if forever then DEFAULTS.salvager, DEFAULTS.disenchantEverywhere = false, true end
+    -- What gear must make to be on the AH panel's list to disenchant
+    if forever then DEFAULTS.disenchantReturn, DEFAULTS.disenchantEach = 10, 100 end
     CHOICES.minLine = {}
     for _, value in ipairs(forever and { 0, 0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 5, 10 } or { 0, 5, 10, 25, 50, 100 }) do
         table.insert(CHOICES.minLine, { value = value,
@@ -886,6 +890,12 @@ end
 for _, c in ipairs({ { 0, "Any profit" }, { 10, "10c each" }, { 25, "25c each" }, { 50, "50c each" },
                      { 100, "1s each" }, { 500, "5s each" } }) do
     table.insert(CHOICES.flipMin, { value = c[1], label = c[2] })
+end
+for _, value in ipairs({ 5, 10, 15, 20, 25, 30, 40, 50 }) do
+    table.insert(CHOICES.disenchantReturn, { value = value, label = value .. "%" })
+end
+for _, value in ipairs({ 100, 200, 300, 500, 1000, 2000, 5000, 10000 }) do
+    table.insert(CHOICES.disenchantEach, { value = value, label = (value < 10000 and value / 100 .. "s" or value / 10000 .. "g") .. " each" })
 end
 for _, value in ipairs({ 3, 5, 7, 14, 21, 30 }) do
     table.insert(CHOICES.heldDays, { value = value, label = string.format("%d days", value) })
@@ -1023,6 +1033,16 @@ local HELP = {
         "An item must make at least this much each to show in Buy to vendor. Stacks count each item, not the stack.",
         "Any profit lists everything under vendor price.",
     },
+    disenchantReturn = {
+        "Disenchant: least return",
+        "Gear shows in the AH panel's buy list when disenchanting it returns at least this much over its price, on average.",
+        "Lower lists more. Each disenchant is a roll, so a low return needs many to even out.",
+    },
+    disenchantEach = {
+        "Disenchant: least each",
+        "And when each one makes at least this much. Every one is a click, a bag slot and more to post.",
+        "Raise it for fewer, better buys.",
+    },
     salvager = {
         "Count an Arcane Salvager",
         "At one, each disenchant gives an extra dust or essence half the time (never an extra shard).",
@@ -1147,6 +1167,8 @@ local PAGES = {
 if addon.isForever then
     for _, page in ipairs(PAGES) do
         if page.key == "prices" then table.insert(page.rows, "flipMin") end
+        if page.key == "prices" then table.insert(page.rows, "disenchantReturn") end
+        if page.key == "prices" then table.insert(page.rows, "disenchantEach") end
         if page.key == "display" then table.insert(page.rows, "tradeRep") end
         if page.key == "buying" then table.insert(page.rows, 2, "neutralMaterials") end
         if page.key == "suggestions" then table.insert(page.rows, "salvager") end
@@ -1572,6 +1594,8 @@ function addon:CreateSettingsPanel(parent)
     rows.disenchantEverywhere = ToggleRow(content, panel, "disenchantEverywhere", "Disenchant values on every character",
         "Off: only on your enchanter.")
     rows.flipMin = ChoiceRow(content, panel, "flipMin", "Buy to vendor minimum", "What an item must make each to show in Buy to vendor.")
+    rows.disenchantReturn = ChoiceRow(content, panel, "disenchantReturn", "Disenchant: least return", "What gear must return to show in the AH's buy list.")
+    rows.disenchantEach = ChoiceRow(content, panel, "disenchantEach", "Disenchant: least each", "And what each one must make.")
     rows.buyFor = ChoiceRow(content, panel, "buyFor", "Buy next for", "Whose queues Buy next shops for at the AH.")
     rows.neutralMaterials = ToggleRow(content, panel, "neutralMaterials", "Neutral AH for materials",
         "Plans buy at the neutral AH when it's cheaper there.",

@@ -1,0 +1,122 @@
+local addon = _G.Goldsmith or {}
+
+-- Buying gear to disenchant (Forever): what the last scan saw for less than
+-- it's worth disenchanted, in the AH panel's Buy to vendor list (Scan.lua),
+-- and what each buy was for once it's in your bags.
+
+local function Money(copper) return addon:FormatMoney(copper) end
+local function FirstName(key) return key:match("^([^%s-]+)") or key end
+
+-- Rows for the list. listings = { [itemID] = { { unitPrice, count, key },
+-- ... } }, bidOnly = { [itemID] = unitPrice } with no buyout. Rows look like
+-- Buy to vendor's, with exit = "disenchant" and sell = the disenchant value.
+-- Two limits (Settings), as a disenchant is a click, a bag slot and more to
+-- post: the return on the price, and what each makes. Gear whose result
+-- isn't proven yet is left out: fine for a hover, not to spend gold on.
+function addon:DisenchantFlips(listings, bidOnly)
+    if not addon.isForever then return {} end
+    local who = addon:Disenchanter()
+    if not who then return {} end
+    -- Values on the enchanter only: so is this
+    if who ~= addon:CharKey() and addon:Setting("disenchantEverywhere") == false then return {} end
+    local back, each = addon:Setting("disenchantReturn") or 0, addon:Setting("disenchantEach") or 0
+    local out, materials = {}, {}
+    for itemID, rows in pairs(listings) do
+        local d = addon:DisenchantValue(itemID, nil, materials)
+        if d and d.value > 0 and not d.unpriced and not d.unproven then
+            -- limit: the most one may cost, also when buying down the row
+            local limit = math.min(d.value / (1 + back / 100), d.value - each)
+            local bid, e = bidOnly and bidOnly[itemID], nil
+            for _, r in ipairs(rows) do
+                if r[1] < d.value and r[1] <= limit and not (bid and math.floor(r[1] + 0.5) == math.floor(bid + 0.5)) then
+                    e = e or { itemID = itemID, sell = d.value, exit = "disenchant", detail = d, limit = limit,
+                        count = 0, cost = 0, gain = 0, low = r[1], key = r[3], variants = {} }
+                    e.count = e.count + r[2]
+                    e.cost = e.cost + r[1] * r[2]
+                    e.gain = e.gain + (d.value - r[1]) * r[2]
+                    if r[1] < e.low then e.low, e.key = r[1], r[3] end
+                    if r[3] then table.insert(e.variants, { r[3], r[1] }) end
+                end
+            end
+            if e then
+                e.cost, e.gain = math.floor(e.cost + 0.5), math.floor(e.gain + 0.5)
+                if #e.variants == 0 then e.variants = nil end
+                table.insert(out, e)
+            end
+        end
+    end
+    return out
+end
+
+-- "1-2" style amounts are averages here: 0.8 Dream Dust
+local function Amount(n) return (string.format("%.2f", n):gsub("%.?0+$", "")) end
+
+-- A row's hover: the totals; Ctrl adds what comes out and how far luck goes
+function addon:AddDisenchantFlipLines(tooltip, e, atLeast)
+    local d = e.detail
+    tooltip:AddLine(string.format("%s%d on the AH under disenchant value", atLeast and "at least " or "", e.count), 1, 0.82, 0)
+    tooltip:AddDoubleLine("Cheapest", Money(e.low) .. " each", 0.8, 0.8, 0.8, 1, 1, 1)
+    tooltip:AddDoubleLine("Disenchants for", "~" .. Money(d.value) .. " each", 0.8, 0.8, 0.8, 1, 1, 1)
+    tooltip:AddDoubleLine("Buy them all", Money(e.cost), 0.8, 0.8, 0.8, 1, 1, 1)
+    tooltip:AddDoubleLine("You make about", string.format("%s (%d%%)", Money(e.gain), e.cost > 0 and e.gain / e.cost * 100 or 0),
+        0.8, 0.8, 0.8, 0.2, 1, 0.2)
+    local who = addon:Disenchanter()
+    if who and who ~= addon:CharKey() then
+        tooltip:AddDoubleLine("Mail to", addon:ClassColoredChar(who, FirstName(who)), 0.8, 0.8, 0.8, 1, 1, 1)
+    end
+    if not addon:TooltipExtra() then return end
+    tooltip:AddLine("Each gives, on average", 0.8, 0.8, 0.8)
+    for _, y in ipairs(d.yield) do
+        tooltip:AddDoubleLine(string.format("    %s %s%s", Amount(y.count), C_Item.GetItemNameByID(y.itemID) or ("item " .. y.itemID),
+            y.slow and " (sells slowly)" or ""), Money(y.value), 0.6, 0.6, 0.6, 0.8, 0.8, 0.8)
+    end
+    if (d.swing or 0) >= 1 then
+        -- All of them together: luck evens out, so it grows slower
+        tooltip:AddDoubleLine("One swings", "±" .. Money(d.swing), 0.8, 0.8, 0.8, 1, 1, 1)
+        if e.count > 1 then
+            tooltip:AddDoubleLine(string.format("All %d swing", e.count), "±" .. Money(d.swing * math.sqrt(e.count)), 0.8, 0.8, 0.8, 1, 1, 1)
+        end
+    end
+    tooltip:AddLine(addon:Setting("salvager") and "After the AH cut, at an Arcane Salvager." or "After the AH cut.", 0.6, 0.6, 0.6)
+end
+
+-- What a buy was for (user, 2026-11-25: "how do you know if you are buying
+-- it to DE or vendor? Like when the item is in your bag?"). Noted when its
+-- row is clicked; it counts once a purchase was recorded soon after, until
+-- none of your characters hold it (an AH buy waits in the mail first).
+-- GoldsmithDB.boughtFor = { [itemID] = { exit = "disenchant" or "vendor",
+-- time, bought, seen (held since) } }
+local BOUGHT_WINDOW = 15 * 60
+local BOUGHT_KEPT = 30 * 86400
+
+function addon:NoteBuyFor(e)
+    if not addon.isForever then return end
+    GoldsmithDB.boughtFor = GoldsmithDB.boughtFor or {}
+    local exit, old = e.exit or "vendor", GoldsmithDB.boughtFor[e.itemID]
+    -- One already bought for the same stays bought
+    if old and old.exit == exit then old.time = time() return end
+    GoldsmithDB.boughtFor[e.itemID] = { exit = exit, time = time() }
+end
+
+-- "disenchant", "vendor" or nil
+function addon:BoughtFor(itemID)
+    local all = GoldsmithDB and GoldsmithDB.boughtFor
+    local b = all and itemID and all[itemID]
+    if not b then return nil end
+    if not b.bought and addon.ledger then
+        for _, p in ipairs(addon.ledger:index().purchasesByID[itemID] or {}) do
+            local t = p.timestamp or 0
+            if t >= b.time - 5 and t <= b.time + BOUGHT_WINDOW then b.bought = true break end
+        end
+    end
+    local held = addon:HeldAnywhere(itemID) or 0
+    if held > 0 and b.bought then b.seen = true end
+    local age = time() - b.time
+    if (b.seen and held <= 0) or (not b.bought and age > BOUGHT_WINDOW) or age > BOUGHT_KEPT then
+        all[itemID] = nil
+        return nil
+    end
+    return b.bought and b.exit or nil
+end
+
+_G.Goldsmith = addon

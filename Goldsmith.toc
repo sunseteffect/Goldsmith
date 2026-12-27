@@ -41,6 +41,7 @@ VendorsForever.lua
 DisenchantData.lua
 Disenchant.lua
 DisenchantValue.lua
+DisenchantBuy.lua
 Vendor.lua
 Mail.lua
 Bank.lua
