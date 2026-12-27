@@ -4200,7 +4200,8 @@ local function FocusMake(item)
     return n and n > 0 and n or nil
 end
 
-local function RowMenu(item, make)
+-- How many of a row to queue, its quality, and with concentration or not
+local function RowQueue(item, make)
     local recipe = item.recipe
     local planned = GoldsmithDB.ui2.planCrafts and GoldsmithDB.ui2.planCrafts[recipe.recipeID]
     -- make: the Make column's number when it has one (FocusMake): it
@@ -4210,7 +4211,39 @@ local function RowMenu(item, make)
         or planned and addon:WithCharacter(item.charKey, addon.ItemsForCrafts, addon, recipe, planned)
         or math.max(math.floor(recipe.outputQty or 1), 1)
     local concentrate = item.info and item.info.concentrate == true or false
-    local tier = item.info and item.info.tier
+    return quantity, item.info and item.info.tier, concentrate
+end
+
+-- Queue all, on a list opened from the Overview (user, 2026-12-27): each
+-- craft at its Make number. One already queued keeps its own number and what
+-- you've made of it. Salvage and enchants have no Make number: left out.
+local function NotQueued(items)
+    local list = {}
+    for _, item in ipairs(items or {}) do
+        if item.charKey and item.recipe and item.recipe.recipeID and not (item.salvage or item.enchant or item.unlearned) then
+            local quantity, tier, concentrate = RowQueue(item, FocusMake(item))
+            if not addon:FindQueueEntry(item.charKey, item.recipe.recipeID, tier, concentrate) then
+                table.insert(list, { item = item, quantity = quantity, tier = tier, concentrate = concentrate })
+            end
+        end
+    end
+    return list
+end
+local function QueueAll(items)
+    local list, who, count = NotQueued(items), {}, 0
+    for _, q in ipairs(list) do
+        addon:AddToQueue(q.item.charKey, q.item.recipe.recipeID, q.quantity, q.tier, q.concentrate)
+        if not who[q.item.charKey] then who[q.item.charKey], count = true, count + 1 end
+    end
+    if #list == 0 then return end
+    addon:Notify("info", "Queued %d %s for %s.", #list, #list == 1 and "craft" or "crafts",
+        count == 1 and CharName(next(who)) or count .. " characters")
+    addon.RefreshWindow()
+end
+
+local function RowMenu(item, make)
+    local recipe = item.recipe
+    local quantity, tier, concentrate = RowQueue(item, make)
     MenuUtil.CreateContextMenu(UIParent, function(_, root)
         root:CreateTitle(recipe.outputName)
         local queued = addon:FindQueueEntry(item.charKey, recipe.recipeID, tier, concentrate)
@@ -4388,6 +4421,9 @@ local function Create(parent)
     -- Hidden until a refresh says otherwise: while the first load ran it
     -- showed empty over the search box (user, 2026-10-27)
     view.focusChip:Hide()
+    view.queueAll = UI.Button(list, "Queue all", 120, 24, function() QueueAll(view.focusItems) end)
+    view.queueAll:SetPoint("LEFT", view.focusChip, "RIGHT", 8, 0)
+    view.queueAll:Hide()
 
     view.concSwitch = UI.Switch(list, "Concentration", function(on)
         -- The tour's steps show crafts with concentration (user, 2026-10-13)
@@ -4773,8 +4809,15 @@ local function Refresh(v, state)
         items = kept
         v.focusChip:SetLabel(string.format("Showing: %s (%d)   x", focus.label, #items))
         v.focusChip:Show()
+        v.focusItems = items
+        local left = #NotQueued(items)
+        v.queueAll:SetLabel(left > 0 and string.format("Queue all (%d)", left) or "All queued")
+        v.queueAll:SetEnabled(left > 0)
+        v.queueAll:Show()
     else
         v.focusChip:Hide()
+        v.focusItems = nil
+        v.queueAll:Hide()
     end
     -- The same tier both with and without concentration: two rows alike
     -- but for the CONC column, so each says which it is (user, 2026-10-28:
