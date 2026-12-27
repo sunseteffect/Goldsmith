@@ -40,8 +40,8 @@ bench.Has("cost to complete", shown, "cost to complete " .. addon:FormatMoney(70
 bench.Has("Journeyman: 175 rep", shown, "reward 175 rep (Journeyman), coin pouch", true)
 bench.Has("with the writ", shown, "with the writ " .. addon:FormatMoney(1700), true)
 -- Per point of rep, writ included, pouch average off: (17s - 24s) / 175,
--- 4c back (user, 2026-11-20)
-bench.Has("cost per rep", shown, "cost per rep " .. addon:PerRepText(-700 / 175) .. " (after pouch)", true)
+-- 4c made per point (user, 2026-11-20; "made per rep +4c" since 2026-12-26)
+bench.Has("made per rep", shown, "made per rep " .. addon:PerRepText(-700 / 175) .. " (after pouch)", true)
 bench.Has("Artisan: 300 rep", Hover(WRIT, "Artisan"), "300 rep (Artisan)", true)
 -- The coin pouch's value (user, 2026-11-20), scaled by the hotfix's "up
 -- to" amounts: an estimate, so ~
@@ -72,7 +72,7 @@ bench.AddItem(990954, "Craftsman's Writ: Test Bench Cloak", { stack = 1 })
 bench.AddItem(990955, "Test Bench Cloak", { stack = 1 })
 bench.Has("never listed: not seen on the AH", Hover(990954, "Journeyman"),
     "cost to complete not seen on the AH (1 Test Bench Cloak)", true)
-bench.HasNot("never listed: no cost per rep", Hover(990954, "Journeyman"), "cost per rep", true)
+bench.HasNot("never listed: no cost per rep", Hover(990954, "Journeyman"), "per rep", true)
 -- A writ in the guides' list: its item by ID, though the game doesn't know
 -- the name (Moonsteel Broadsword said "no price"; user, 2026-11-20), and
 -- its level from the list when the hover's line isn't found
@@ -164,4 +164,28 @@ UnitName = unitName
 -- Anything else: nothing
 bench.Equal("not a writ", addon:WritCost("Test Bench Gloves"), nil)
 bench.Equal("no errors", #bench.TakeErrors(), 0)
+-- Every writ's hand-in is known, NPC and zone (outof.games' quest pages,
+-- 2026-12-26: 41 were "not known yet")
+local saved = GoldsmithDB.writHandIns
+GoldsmithDB.writHandIns = {}
+local missing = {}
+for _, r in ipairs(addon:WritRows()) do
+    if not (r.hand and r.hand.npc and r.hand.zone) then table.insert(missing, r.name) end
+end
+bench.Equal("every writ: where to hand it in", table.concat(missing, ", "), "")
+GoldsmithDB.writHandIns = saved
+-- Shipped quest IDs: a writ done before Goldsmith watched (no hand-in
+-- saved) still counts as done when the game says its quest is (user,
+-- 2026-12-26: "show only which ones your character can do")
+GoldsmithDB.writHandIns["Elixir of Lesser Agility"] = nil
+local flagged = {}
+C_QuestLog = C_QuestLog or {}
+local wasFlagged = C_QuestLog.IsQuestFlaggedCompleted
+C_QuestLog.IsQuestFlaggedCompleted = function(id) return flagged[id] == true end
+bench.Equal("never seen, game says not done: not done", addon:WritDone("Elixir of Lesser Agility"), false)
+flagged[94216] = true
+bench.Equal("never seen, game says done: done", addon:WritDone("Elixir of Lesser Agility"), true)
+flagged[94220] = true
+bench.Equal("either spelling of the dagger", addon:WritDone("Pearl-handled Dagger"), true)
+C_QuestLog.IsQuestFlaggedCompleted = wasFlagged
 bench.Done()

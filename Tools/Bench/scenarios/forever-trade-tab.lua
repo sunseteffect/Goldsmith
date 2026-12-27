@@ -58,6 +58,16 @@ bench.Advance(3)
 bench.Has("footer says how many", table.concat(bench.Screen(), " "), "Showing the 2 of 150 writs on the AH.", true)
 bench.Equal("cheapest first: Explosive Sheep", rows[1].name, "Explosive Sheep")
 bench.Equal("its net: 59s + 11s - ~90s pouch", rows[1].net, 7000 - 9000)
+-- It pays: "+20s" in green, not "-20s" and "back" (user, 2026-12-26:
+-- "why does per rep say back? thats weird")
+local shown = Drawn()
+bench.HasNot("no 'back'", shown, " back", true)
+bench.Has("pays: a plus", shown, addon:NetCostText(-2000), true)
+bench.Equal("net text", addon:NetCostText(-2000), "+" .. addon:FormatMoney(2000))
+bench.Equal("under a copper: <1c", addon:PerRepText(31 / 175), "<1c")
+bench.Equal("under a copper made: +<1c", addon:PerRepText(-31 / 175), "+<1c")
+bench.Equal("pays per rep: a plus", addon:PerRepText(-1622 / 175):sub(1, 1), "+")
+bench.Equal("pays: green", addon:PerRepColor(-1), "profit")
 bench.Equal("Wildvine second", rows[2].name, "Wildvine Potion")
 bench.Equal("Wildvine net", rows[2].net, 9954 + 630 - 9000)
 bench.Equal("hand in from the guide", rows[2].hand.zone, "Un'Goro Crater")
@@ -77,9 +87,10 @@ rows = addon:TradeTabRows()
 -- 1g 5s - ~90s
 bench.Equal("net, highest first", rows[1].name, "Explosive Sheep")
 
--- By hand-in zone: a line per zone with its totals; done left out.
--- Done is per character and for good (one-time since 2026-12-08); a
--- hand-in from before, with no character, isn't done
+-- By hand-in zone: a line per zone with its totals. Done is per
+-- character and for good (one-time since 2026-12-08): done ones aren't
+-- listed (user, 2026-12-26: "show only which ones your character can
+-- do"). A hand-in from before, with no character, isn't done
 GoldsmithDB.ui2.trade.sort = {}
 GoldsmithDB.ui2.trade.group = "zone"
 GoldsmithDB.writHandIns = {
@@ -92,23 +103,31 @@ rows = addon:TradeTabRows()
 bench.Equal("zone line first", rows[1].header, true)
 local ungoro
 for _, r in ipairs(rows) do if r.header and r.zone == "Un'Goro Crater" then ungoro = r end end
-bench.Check("an Un'Goro line", ungoro ~= nil)
-bench.Equal("done: not in its totals", ungoro.count, 0)
+bench.Check("done: no Un'Goro line left", ungoro == nil)
 local vine
 for _, r in ipairs(rows) do if r.name == "Wildvine Potion" then vine = r end end
-bench.Equal("Wildvine done 30 days ago: done", vine.done, true)
+bench.Check("Wildvine done 30 days ago: not listed", vine == nil)
+local _, _, total, _, doneCount = addon:TradeTabRows()
+bench.Equal("one done", doneCount, 1)
+bench.Equal("not counted either", total, 149)
 local oldEntry
 for _, r in ipairs(rows) do if r.name == "Explosive Sheep" then oldEntry = r end end
 bench.Equal("hand-in from before, no character: not done", oldEntry and oldEntry.done, false)
 bench.Equal("done by another character: not done here", addon:WritDone("Elixir of Defense"), false)
 local drawn = Drawn()
-bench.Has("shows done", drawn, "done", true)
-bench.HasNot("no 'done today'", drawn, "done today", true)
+bench.HasNot("no done rows", drawn, "Wildvine Potion", true)
+addon.RefreshWindow()
+bench.Advance(3)
+local footer = table.concat(bench.Screen(), " ")
+bench.Has("footer: how many done", footer, "1 done: not shown.", true)
+bench.HasNot("footer: not once a day", footer, "once a day", true)
 bench.Has("zone line with levels", drawn, "Arathi Highlands (30-40)", true)
 
 -- By area: zones next to each other under one line (user, 2026-11-20:
 -- "i don't know which zones are close to each other")
 GoldsmithDB.ui2.trade.group = "area"
+-- Wildvine not done, so Un'Goro has a writ to group
+GoldsmithDB.writHandIns["Wildvine Potion"].done = nil
 rows = addon:TradeTabRows()
 local lordaeron, south
 for _, r in ipairs(rows) do
@@ -133,8 +152,28 @@ GoldsmithDB.ui2.trade.hideHigh = true
 GoldsmithDB.ui2.trade.group = nil
 rows = addon:TradeTabRows()
 bench.Equal("level 35: Un'Goro hidden", #rows, 1)
-UnitLevel = unitLevel
 GoldsmithDB.ui2.trade.hideHigh = nil
+
+-- Expert writs need level 20, Artisan 35 (hotfix 2026-12-08): ones
+-- this character can't take aren't listed or counted (user, 2026-12-26)
+local expert, artisan = 0, 0
+for _, r in ipairs(addon:WritRows()) do
+    if r.level == "Expert" then expert = expert + 1 elseif r.level == "Artisan" then artisan = artisan + 1 end
+end
+UnitLevel = function() return 25 end
+local _, _, total25, _, _, locked25 = addon:TradeTabRows()
+bench.Equal("level 25: Artisan ones left out", locked25, artisan)
+UnitLevel = function() return 15 end
+local listed15, _, total15, _, _, locked15 = addon:TradeTabRows()
+bench.Equal("level 15: Expert and Artisan left out", locked15, expert + artisan)
+bench.Equal("not counted either", total15, total25 - expert)
+local anyHigh = false
+for _, r in ipairs(listed15) do if r.level == "Expert" or r.level == "Artisan" then anyHigh = true end end
+bench.Check("level 15: none listed", not anyHigh)
+addon.RefreshWindow()
+bench.Advance(3)
+bench.Has("footer: over your level", table.concat(bench.Screen(), " "), (expert + artisan) .. " over your level: not shown.", true)
+UnitLevel = unitLevel
 
 -- Crates: cost filled, less what it pays, per Favor. Expert: 15 and
 -- 7s 50c raw, 30 and 15s crafted (a wowhead comment, 2026-11-20)

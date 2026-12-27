@@ -611,8 +611,10 @@ function addon:ShiftClickHint(tooltip, text, always) Hint(tooltip, text, always,
 
 -- Adds an item's description lines (in the game's colors, wrapped) to a
 -- hover
+-- Returns how many lines it added
 function addon:AddItemDescription(tooltip, itemID)
-    for _, line in ipairs(addon:GetItemDescription(itemID) or {}) do
+    local lines = addon:GetItemDescription(itemID) or {}
+    for _, line in ipairs(lines) do
         local c = line.color
         if line.right then
             local rc = line.rightColor
@@ -621,6 +623,7 @@ function addon:AddItemDescription(tooltip, itemID)
             tooltip:AddLine(line.left, c[1], c[2], c[3], true)
         end
     end
+    return #lines
 end
 
 -- On Goldsmith's Send to Auctionator buttons while Auctionator isn't

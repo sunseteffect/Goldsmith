@@ -168,8 +168,9 @@ local function Tooltip(tooltip, row)
         return
     end
     tooltip:AddLine(ItemText(row), 1, 1, 1)
-    -- What the item does (a gathered day of several materials has no one item)
-    addon:AddItemDescription(tooltip, row.itemID)
+    -- What the item does (a gathered day of several materials has no one
+    -- item), a gap before Goldsmith's lines (user, 2026-12-26)
+    if addon:AddItemDescription(tooltip, row.itemID) > 0 then tooltip:AddLine(" ") end
     local function Line(left, right, color)
         local r, g, b = addon:Color(color or "text")
         tooltip:AddDoubleLine(left, right, 0.8, 0.8, 0.8, r, g, b)
@@ -655,6 +656,8 @@ local function Legend()
     if #deletedRows > 0 then table.insert(parts, { "click", "a deleted one: undo" }) end
     return parts
 end
+
+addon.HistoryTooltip = Tooltip -- for the bench
 
 addon:RegisterView("history", { create = Create, refresh = Refresh, reset = Reset, filters = Filters,
     legend = Legend, ownLoading = true,

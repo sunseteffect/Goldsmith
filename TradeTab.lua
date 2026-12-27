@@ -97,7 +97,9 @@ local AREAS = {
         "Searing Gorge", "Burning Steppes", "Riverglades" } },
     { "Southern Eastern Kingdoms", { "Elwynn Forest", "Westfall", "Redridge Mountains", "Duskwood",
         "Deadwind Pass", "Stranglethorn Vale", "Swamp of Sorrows", "Blasted Lands" } },
-    { "Northern Kalimdor", { "Teldrassil", "Darkshore", "Ashenvale", "Felwood", "Moonglade", "Winterspring", "Azshara" } },
+    -- Mount Hyjal, Forever's own: north of Ashenvale and Felwood
+    { "Northern Kalimdor", { "Teldrassil", "Darkshore", "Ashenvale", "Felwood", "Moonglade", "Winterspring", "Azshara",
+        "Mount Hyjal" } },
     { "Middle Kalimdor", { "Durotar", "The Barrens", "Mulgore", "Stonetalon Mountains", "Desolace", "Dustwallow Marsh" } },
     { "Southern Kalimdor", { "Thousand Needles", "Feralas", "Tanaris", "Un'Goro Crater", "Silithus" } },
 }
@@ -116,8 +118,8 @@ local function GroupOf(row, byArea)
 end
 
 -- Writs grouped by where they're handed in (a zone, or an area of zones
--- next to each other), each group under a line with its totals (the ones
--- you've done left out), cheapest trip first
+-- next to each other), each group under a line with its totals, cheapest
+-- trip first
 local function Grouped(rows, key, descending, byArea)
     local groups, order = {}, {}
     for _, row in ipairs(rows) do
@@ -136,9 +138,9 @@ local function Grouped(rows, key, descending, byArea)
             g.hand.low, g.hand.high = math.min(g.hand.low, row.hand.low), math.max(g.hand.high, row.hand.high)
         end
         if byArea and row.hand then g.zones[row.hand.zone] = (g.zones[row.hand.zone] or 0) + 1 end
-        -- Counted: on the AH and not done; per rep only over the
-        -- ones whose level (so rep) is known
-        if row.net and not row.done then
+        -- Counted: on the AH; per rep only over the ones whose level (so
+        -- rep) is known
+        if row.net then
             g.count, g.net = g.count + 1, g.net + row.net
             if row.rep then g.rep, g.repNet = g.rep + row.rep, g.repNet + row.net end
         end
@@ -186,6 +188,25 @@ local function SetMoney(cell, value, color)
     cell:SetTextColor(addon:Color(value and (color or "text") or "dim"))
 end
 
+-- Net: a cost, or "+16s 22c" in green when the pouch or pay is worth more
+local function SetNet(cell, net, color, prefix)
+    cell:SetText(net and ((prefix or "") .. addon:NetCostText(net)) or "-")
+    cell:SetTextColor(addon:Color(net and (net < 0 and "profit" or color or "text") or "dim"))
+end
+local function SetPer(cell, per, color, prefix)
+    cell:SetText(per and ((prefix or "") .. addon:PerRepText(per)) or "-")
+    cell:SetTextColor(addon:Color(per and addon:PerRepColor(per, color) or "dim"))
+end
+-- The hover's Net and Per lines, the same way
+local function NetLine(tooltip, net)
+    local r, g, b = addon:Color(net < 0 and "profit" or "text")
+    tooltip:AddDoubleLine(net < 0 and "Net profit" or "Net cost", addon:NetCostText(net), 0.8, 0.8, 0.8, r, g, b)
+end
+local function PerLine(tooltip, label, per)
+    local r, g, b = addon:Color(addon:PerRepColor(per))
+    tooltip:AddDoubleLine(label, addon:PerRepText(per), 0.8, 0.8, 0.8, r, g, b)
+end
+
 local function FillHeader(row, g)
     local c = row.cells
     for _, cell in pairs(c) do cell:SetText("") end
@@ -195,9 +216,8 @@ local function FillHeader(row, g)
     if g.count > 0 then
         c.rep:SetText(tostring(g.rep))
         c.rep:SetTextColor(addon:Color("gold"))
-        SetMoney(c.net, g.net, "gold")
-        c.per:SetText(g.per and addon:PerRepText(g.per) or "-")
-        c.per:SetTextColor(addon:Color(g.per and "gold" or "dim"))
+        SetNet(c.net, g.net, "gold")
+        SetPer(c.per, g.per)
     end
     if c.hand then
         c.hand:SetText(string.format("%d %s on the AH", g.count, g.count == 1 and "writ" or "writs"))
@@ -207,24 +227,19 @@ end
 
 local function FillWrit(row, item)
     local c = row.cells
-    local dim = item.done
     c.name:SetText((view.grouped and "   " or "") .. item.name)
-    c.name:SetTextColor(addon:Color(dim and "dim" or "text"))
+    c.name:SetTextColor(addon:Color("text"))
     c.level:SetText(item.level or "?")
     c.level:SetTextColor(addon:Color(item.level and "muted" or "dim"))
     c.rep:SetText(item.rep and tostring(item.rep) or "-")
-    c.rep:SetTextColor(addon:Color(dim and "dim" or "text"))
+    c.rep:SetTextColor(addon:Color("text"))
     SetMoney(c.writCost, item.writCost)
     SetMoney(c.itemCost, item.itemCost and item.itemCost or nil)
     SetMoney(c.pouch, item.pouch > 0 and item.pouch or nil, "muted")
-    SetMoney(c.net, item.net, dim and "dim" or "text")
-    c.per:SetText(item.per and addon:PerRepText(item.per) or "-")
-    c.per:SetTextColor(addon:Color(item.per and (dim and "dim" or "gold") or "dim"))
+    SetNet(c.net, item.net)
+    SetPer(c.per, item.per)
     if c.hand then
-        if item.done then
-            c.hand:SetText("done")
-            c.hand:SetTextColor(addon:Color("dim"))
-        elseif item.hand then
+        if item.hand then
             c.hand:SetText(addon:HandInText({ zone = item.hand.zone, low = item.hand.low, high = item.hand.high }))
             c.hand:SetTextColor(addon:ZoneLevelColor(item.hand))
         else
@@ -254,13 +269,9 @@ local function FillCrate(row, item)
     end
     SetMoney(c.fillCost, item.fillCost)
     SetMoney(c.pays, item.pays > 0 and item.pays or nil, "muted")
-    SetMoney(c.net, item.net)
-    if item.estimated then
-        if item.pays > 0 then c.pays:SetText(est .. Money(item.pays)) end
-        if item.net then c.net:SetText(est .. Money(item.net)) end
-    end
-    c.per:SetText(item.per and (est .. addon:PerRepText(item.per)) or "-")
-    c.per:SetTextColor(addon:Color(item.per and (item.estimated and "muted" or "gold") or "dim"))
+    SetNet(c.net, item.net, nil, est)
+    if item.estimated and item.pays > 0 then c.pays:SetText(est .. Money(item.pays)) end
+    SetPer(c.per, item.per, item.estimated and "muted" or nil, est)
     if c.fill then
         c.fill:SetText(item.fill and string.format("%d %s", item.fill.count, item.fill.name) or "-")
         c.fill:SetTextColor(addon:Color("muted"))
@@ -288,8 +299,8 @@ local function RowTooltip(tooltip, item)
         if item.count > 0 then
             Line(tooltip, "On the AH", string.format("%d %s", item.count, item.count == 1 and "writ" or "writs"))
             Line(tooltip, "Rep", tostring(item.rep))
-            Line(tooltip, "Net cost", Money(item.net))
-            if item.per then Line(tooltip, "Per rep", addon:PerRepText(item.per), 1, 0.82, 0) end
+            NetLine(tooltip, item.net)
+            if item.per then PerLine(tooltip, "Per rep", item.per) end
         end
         if item.area then
             local zones = {}
@@ -298,10 +309,10 @@ local function RowTooltip(tooltip, item)
             for _, zone in ipairs(zones) do
                 Line(tooltip, zone, item.zones[zone] .. (item.zones[zone] == 1 and " writ" or " writs"))
             end
-            addon:Explain(tooltip, "Zones next to each other, to do these writs in one trip. Ones you've done and ones not on the AH aren't counted.")
+            addon:Explain(tooltip, "Zones next to each other, to do these writs in one trip. Ones not on the AH aren't counted.")
             return
         end
-        addon:Explain(tooltip, "Writs handed in here, to do in one trip. Ones you've done and ones not on the AH aren't counted.")
+        addon:Explain(tooltip, "Writs handed in here, to do in one trip. Ones not on the AH aren't counted.")
         return
     end
     if item.kind == "crate" then
@@ -317,8 +328,8 @@ local function RowTooltip(tooltip, item)
         elseif item.learned then
             Line(tooltip, " ", "what your turn-in gave", 0.6, 0.6, 0.6)
         end
-        if item.net then Line(tooltip, "Net cost", Money(item.net)) end
-        if item.per then Line(tooltip, "Per Favor", addon:PerRepText(item.per), 1, 0.82, 0) end
+        if item.net then NetLine(tooltip, item.net) end
+        if item.per then PerLine(tooltip, "Per Favor", item.per) end
         local hand = addon:CrateHandIn()
         Line(tooltip, "Hand in", addon:HandInText(hand))
         if item.have > 0 then Line(tooltip, "In your bags", tostring(item.have)) end
@@ -330,15 +341,13 @@ local function RowTooltip(tooltip, item)
     Line(tooltip, item.count > 1 and string.format("%d items on the AH", item.count) or "Item on the AH",
         item.itemCost and Money(item.itemCost) or "not seen")
     if item.pouch > 0 then Line(tooltip, "Coin pouch (average)", Money(item.pouch)) end
-    if item.net then Line(tooltip, "Net cost", Money(item.net)) end
-    if item.per then Line(tooltip, "Per rep", addon:PerRepText(item.per), 1, 0.82, 0) end
+    if item.net then NetLine(tooltip, item.net) end
+    if item.per then PerLine(tooltip, "Per rep", item.per) end
     if item.hand then
         Line(tooltip, "Hand in", addon:HandInText(item.hand), addon:ZoneLevelColor(item.hand))
-        if not item.hand.learned then Line(tooltip, " ", "from a guide", 0.6, 0.6, 0.6) end
     else
         Line(tooltip, "Hand in", "not known yet", 0.6, 0.6, 0.6)
     end
-    if item.done then Line(tooltip, "Done", "on this character: once each", 0.6, 0.6, 0.6) end
     if item.have > 0 then Line(tooltip, "Writs in your bags", tostring(item.have)) end
     if item.haveItem and item.haveItem > 0 then Line(tooltip, "Item in your bags", tostring(item.haveItem)) end
 end
@@ -422,25 +431,35 @@ local function Create(parent)
     return view
 end
 
--- The rows shown now (also for the test bench)
+-- The rows shown now (also for the test bench). Returns rows, sort, how
+-- many there are, how many have a price, how many are done and how many
+-- need a higher level (both left out). A writ is once per character, and
+-- Expert and Artisan ones need level 20 and 35: those aren't listed or
+-- counted (user, 2026-12-26: "show only which ones your character can do").
 function addon:TradeTabRows()
     local s = Settings()
     local mode = s.mode
     local rows = mode == "crate" and addon:CrateRows() or addon:WritRows()
     local mine = UnitLevel("player") or 0
     local shown = {}
-    local priced = 0
+    local priced, done, locked = 0, 0, 0
     for _, row in ipairs(rows) do
-        if row.net then priced = priced + 1 end
-        local tooHigh = mode == "writ" and s.hideHigh and row.hand and row.hand.low and row.hand.low > mine
-        if not tooHigh and not (s.hideUnpriced and not row.net) then table.insert(shown, row) end
+        if row.done then
+            done = done + 1
+        elseif row.minLevel and mine < row.minLevel then
+            locked = locked + 1
+        else
+            if row.net then priced = priced + 1 end
+            local tooHigh = mode == "writ" and s.hideHigh and row.hand and row.hand.low and row.hand.low > mine
+            if not tooHigh and not (s.hideUnpriced and not row.net) then table.insert(shown, row) end
+        end
     end
     local sort = s.sort[mode] or { key = "per", desc = false }
     if mode == "writ" and s.group then
-        return Grouped(shown, sort.key, sort.desc, s.group == "area"), sort, #rows, priced
+        return Grouped(shown, sort.key, sort.desc, s.group == "area"), sort, #rows - done - locked, priced, done, locked
     end
     SortRows(shown, sort.key, sort.desc)
-    return shown, sort, #rows, priced
+    return shown, sort, #rows - done - locked, priced, done, locked
 end
 
 local function Refresh(v)
@@ -455,22 +474,30 @@ local function Refresh(v)
     v.hideUnpriced:ClearAllPoints()
     v.hideUnpriced:SetPoint("LEFT", writs and v.hideHigh or v.mode, "RIGHT", 16, 0)
     v.grouped = writs and s.group
-    local rows, sort, total, priced = addon:TradeTabRows()
+    local rows, sort, total, priced, done, locked = addon:TradeTabRows()
     v.list:SetColumnsAndItems(writs and WRIT_COLUMNS or CRATE_COLUMNS, rows)
     v.list:SetSort(sort.key, sort.desc)
     -- How many can be priced today, so Only on the AH shows what it does
     -- (user, 2026-11-20: "doesn't seem to do anything": the rest sort last)
+    -- None when all are: how Net and ~ are worked out is in the row
+    -- hovers (declutter S24, 2026-12-26)
     local kind = writs and "writs" or "crates"
-    local counted = s.hideUnpriced and string.format("Showing the %d of %d %s on the AH.", priced, total, kind)
-        or priced < total and string.format("%d of %d %s on the AH (the rest last).", priced, total, kind)
-        or string.format("All %d %s on the AH.", total, kind)
+    local parts = {}
+    if s.hideUnpriced then
+        table.insert(parts, string.format("Showing the %d of %d %s on the AH.", priced, total, kind))
+    elseif priced < total then
+        table.insert(parts, string.format("%d of %d %s on the AH (the rest last).", priced, total, kind))
+    end
     if writs then
-        v.footer:SetText(counted .. " Each once a day. Net takes the coin pouch's average off. Levels and hand-ins are from guides until you hover or turn one in.")
+        local hidden = {}
+        if done > 0 then table.insert(hidden, done .. " done") end
+        if locked > 0 then table.insert(hidden, locked .. " over your level") end
+        if #hidden > 0 then table.insert(parts, table.concat(hidden, ", ") .. ": not shown.") end
     else
         local hand = addon:CrateHandIn()
-        v.footer:SetText(string.format("%s Hand in to %s, %s. Net takes off what the crate pays. ~ marks an estimate: Artisan Favor isn't known yet.",
-            counted, hand.npc, hand.zone))
+        table.insert(parts, string.format("Hand in to %s, %s.", hand.npc, hand.zone))
     end
+    v.footer:SetText(table.concat(parts, " "))
 end
 
 local function Reset(v)

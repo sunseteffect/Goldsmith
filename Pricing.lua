@@ -4091,10 +4091,11 @@ function addon:SetFreeItem(itemName, free)
 end
 
 -- An item's name even while the game hasn't loaded it: the game's, else the
--- name saved with your recipes (as a material or what one makes), else
--- "item 12345". Asks the game to load it for next time. ("item 242606"
+-- name saved with your recipes (as a material or what one makes), what you
+-- bought or your AH scan saw, else "item 12345". Asks the game to load it for next time. ("item 242606"
 -- showed in a plan's old-prices warning, 2026-10-10.)
-local knownNames, knownNamesVersion
+local knownNames, knownNamesVersion
+local boughtNames, boughtNamesCount -- KnownItemName
 function addon:KnownItemName(itemID)
     if not itemID then return nil end
     local name = C_Item.GetItemNameByID(itemID)
@@ -4118,7 +4119,19 @@ function addon:KnownItemName(itemID)
             end
         end
     end
-    return knownNames[itemID] or ("item " .. itemID)
+    if knownNames[itemID] then return knownNames[itemID] end
+    -- What you bought (the newest purchase's name, suffix and all) or your
+    -- AH scan saw: disenchanted greens read "item 9285" in History, the
+    -- game not having them loaded (user, 2026-12-26)
+    local ledger = addon.ledger and addon.ledger:getAll() or {}
+    if not boughtNames or boughtNamesCount ~= #ledger then
+        boughtNames, boughtNamesCount = {}, #ledger
+        for _, e in ipairs(ledger) do
+            if e.type == "COST" and e.itemID and e.item and e.item ~= "" then boughtNames[e.itemID] = e.item end
+        end
+    end
+    local scanned = GoldsmithDB.ownScan and GoldsmithDB.ownScan.names
+    return boughtNames[itemID] or (scanned and scanned[itemID]) or ("item " .. itemID)
 end
 
 -- By output name (profit numbers ask once per sale), rebuilt when a recipe

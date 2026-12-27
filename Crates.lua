@@ -155,6 +155,9 @@ local WRIT_COUNTS = { ["Crafted Solid Shot"] = 200 }
 -- Blizzard's forum post (user, 2026-12-22: "writs got change to one time
 -- only ... they give more rep per turn in though").
 local WRIT_REP = { Journeyman = 175, Expert = 225, Artisan = 300 }
+-- The character level a writ needs since the same hotfix (wowhead's
+-- Forever writ guide, user 2026-12-26)
+local WRIT_MIN_LEVEL = { Expert = 20, Artisan = 35 }
 -- What the coin pouch holds when opened, in copper: Journeyman's as a
 -- range, the others an average (the guide the user showed, 2026-11-20:
 -- "for the coin puch can you put the average open value?"). Before the
@@ -366,9 +369,9 @@ local WRIT_HANDIN = {
     ["Catseye Draught"] = { "Scout Raroul", "Feralas" },
     ["Blue Glittering Axe"] = { "Scout Raroul", "Feralas" },
     ["Catseye Ultra Goggles"] = { "Scout Raroul", "Feralas" },
-    ["Mechanical Dragonling"] = { nil, "Badlands" },
-    ["Wild Leather Shoulders"] = { nil, "Feralas" },
-    ["Enchanted Mageweave Pouch"] = { nil, "Felwood" },
+    ["Mechanical Dragonling"] = { "Garyanne Fleezlebop", "Badlands" },
+    ["Wild Leather Shoulders"] = { "Scout Raroul", "Feralas" },
+    ["Enchanted Mageweave Pouch"] = { "Impsy", "Felwood" },
     -- Artisan
     ["Dreamless Sleep Potion"] = { "Kum'isha the Collector", "Blasted Lands" },
     ["Radiant Belt"] = { "Kum'isha the Collector", "Blasted Lands" },
@@ -382,12 +385,50 @@ local WRIT_HANDIN = {
     ["Potion of Demonslaying"] = { "Archmage Xylem", "Azshara" },
     ["Runecloth Boots"] = { "Gorzeeki Wildeyes", "Burning Steppes" },
     ["Runic Leather Bracers"] = { "Fallen Adventurer", "Western Plaguelands" },
-    ["Wicked Leather Bracers"] = { nil, "Eastern Plaguelands" },
+    -- The rest, from each writ's quest page on outof.games (2026-12-26),
+    -- which matched all of the above
+    ["Arcanite Skeleton Key"] = { "Suspicious Adventurer", "Western Plaguelands" },
+    ["Cenarion Herb Bag"] = { "Noruu", "Mount Hyjal" },
+    ["Chimeric Vest"] = { "Earthcaller Franzahl", "Winterspring" },
+    ["Dark Iron Bomb"] = { "Gibbert", "Un'Goro Crater" },
+    ["Darkrune Gauntlets"] = { "Earthcaller Franzahl", "Winterspring" },
+    ["Distilled Firewater"] = { "Bor'dorc", "Winterspring" },
+    ["Ebon Shiv"] = { "Xizzer Fizzbolt", "Winterspring" },
+    ["Felcloth Boots"] = { "Egan", "Eastern Plaguelands" },
+    ["Field Repair Bot 74A"] = { "Kaylaena Springwhisper", "Mount Hyjal" },
+    ["Flask of Chromatic Resistance"] = { "Earthcaller Franzahl", "Winterspring" },
+    ["Frostsaber Boots"] = { "Blixxrak", "Winterspring" },
+    ["Ghostweave Vest"] = { "An Old Tombstone", "Western Plaguelands" },
+    ["Gnomish Alarm-O-Bot"] = { "Hastings", "Deadwind Pass" },
+    ["Goblin Jumper Cables XL"] = { "Caretaker Alen", "Eastern Plaguelands" },
+    ["Golden Scale Gauntlets"] = { "Gilveradin Sunchaser", "The Hinterlands" },
+    ["Gordok Ogre Suit"] = { "Kum'isha the Collector", "Blasted Lands" },
+    ["Greater Fire Protection Potion"] = { "Gorzeeki Wildeyes", "Burning Steppes" },
+    ["Green Lens"] = { "Kum'isha the Collector", "Blasted Lands" },
+    ["Heavy Scorpid Helm"] = { "Zannok Hidepiercer", "Silithus" },
+    ["Huge Thorium Battleaxe"] = { "Cenarion Hold Berserker", "Silithus" },
+    ["Imperial Plate Chest"] = { "Injured Soldier", "Eastern Plaguelands" },
+    ["Lifelike Mechanical Toad"] = { "Ugkragg", "Burning Steppes" },
+    ["Limited Invulnerability Potion"] = { "Jarund Stoutstrider", "Silithus" },
+    ["Major Rejuvenation Potion"] = { "Kirala Fairgrass", "Western Plaguelands" },
+    ["Masterwork Target Dummy"] = { "Rayan Dawnrisen", "Azshara" },
+    ["Mithril Spurs"] = { "Calliard", "Deadwind Pass" },
+    ["Orcish War Leggings"] = { "Ugkragg", "Burning Steppes" },
+    ["Radiant Circlet"] = { "Rayan Dawnrisen", "Azshara" },
+    ["Sniper Scope"] = { "Suspicious Adventurer", "Western Plaguelands" },
+    ["Soul Pouch"] = { "Zelizax", "Winterspring" },
+    ["Tranquil Mechanical Yeti"] = { "Umi Rumplesnicker", "Winterspring" },
+    ["Volcanic Breastplate"] = { "Scorched Dwarf", "Burning Steppes" },
+    ["Wicked Leather Bracers"] = { "Quartermaster Miranda Breechlock", "Eastern Plaguelands" },
+    ["Wicked Leather Pants"] = { "Ziv'al", "Azshara" },
+    ["Wicked Mithril Blade"] = { "Mukomonji", "Swamp of Sorrows" },
+    ["Wizardweave Turban"] = { "Joy Ar'nareth", "Azshara" },
 }
 WRIT_HANDIN["Pearl-handled Dagger"] = WRIT_HANDIN["Pearl-Handled Dagger"]
 
--- The original game's zone levels. Moonglade has none; Riverglades is
--- Forever's own and not known yet: the zone shows without a range.
+-- The original game's zone levels. Moonglade has none; Riverglades and
+-- Mount Hyjal are Forever's own and not known yet: the zone shows without
+-- a range.
 local ZONE_LEVELS = {
     ["Elwynn Forest"] = { 1, 10 }, ["Dun Morogh"] = { 1, 10 }, ["Teldrassil"] = { 1, 10 },
     ["Durotar"] = { 1, 10 }, ["Mulgore"] = { 1, 10 }, ["Tirisfal Glades"] = { 1, 10 },
@@ -465,14 +506,83 @@ questFrame:RegisterEvent("QUEST_COMPLETE")
 pcall(questFrame.RegisterEvent, questFrame, "QUEST_TURNED_IN")
 questFrame:SetScript("OnEvent", SaveHandIn)
 
+-- Each writ's quest ID, so the game can say whether this character has
+-- done it, turned in before Goldsmith watched too (the Crafting quest
+-- list on outof.games, 2026-12-26: 150 writs). One saved from a turn-in
+-- wins.
+local WRIT_QUESTS = {
+    ["Advanced Target Dummy"] = 94281, ["Arcanite Skeleton Key"] = 94332,
+    ["Azure Silk Hood"] = 94249, ["Barbaric Gloves"] = 94245, ["Big Bronze Bomb"] = 94236,
+    ["Big Bronze Knife"] = 94227, ["Big Voodoo Mask"] = 94300, ["Big Voodoo Robe"] = 94301,
+    ["Black Mageweave Vest"] = 94310, ["Blue Glittering Axe"] = 94272, ["Blue Overalls"] = 94248,
+    ["Catseye Draught"] = 94260, ["Catseye Ultra Goggles"] = 94284, ["Cenarion Herb Bag"] = 94357,
+    ["Chimeric Vest"] = 94348, ["Cindercloth Robe"] = 94314, ["Colorful Kilt"] = 94253,
+    ["Comfortable Leather Hat"] = 94292, ["Crafted Solid Shot"] = 94237,
+    ["Craftsman's Monocle"] = 94282, ["Crimson Silk Robe"] = 94306, ["Dark Iron Bomb"] = 94291,
+    ["Dark Leather Shoulders"] = 94244, ["Dark Leather Tunic"] = 94241,
+    ["Darkrune Gauntlets"] = 94330, ["Distilled Firewater"] = 94324,
+    ["Draught of Detect Demon"] = 94319, ["Draught of Water Breathing"] = 94219,
+    ["Dreamless Sleep Potion"] = 94317, ["Dusky Bracers"] = 94294, ["Earthen Silk Belt"] = 94315,
+    ["Ebon Shiv"] = 94333, ["Elixir of Agility"] = 94266, ["Elixir of Defense"] = 94218,
+    ["Elixir of Lesser Agility"] = 94216, ["Elixir of Ogre's Strength"] = 94004,
+    ["Elixir of Wisdom"] = 94212, ["Enchanted Mageweave Pouch"] = 94308,
+    ["Explosive Sheep"] = 94230, ["Felcloth Boots"] = 94356, ["Field Repair Bot 74A"] = 94339,
+    ["Fine Leather Pants"] = 94239, ["Fire Goggles"] = 94287, ["Fire Protection Potion"] = 94263,
+    ["Flash Bomb"] = 94286, ["Flask of Chromatic Resistance"] = 94321,
+    ["Free Action Potion"] = 94215, ["Frost Protection Potion"] = 94256,
+    ["Frostsaber Boots"] = 94351, ["Ghostweave Vest"] = 94359, ["Gift of Arthas"] = 94320,
+    ["Gnomish Alarm-O-Bot"] = 94337, ["Gnomish Universal Remote"] = 94235,
+    ["Goblin Jumper Cables XL"] = 94338, ["Goblin Land Mine"] = 94283,
+    ["Goblin Rocket Fuel"] = 94265, ["Golden Rod"] = 94221, ["Golden Scale Coif"] = 94274,
+    ["Golden Scale Gauntlets"] = 94278, ["Gordok Ogre Suit"] = 94344, ["Great Rage Potion"] = 94261,
+    ["Greater Adept's Robe"] = 94254, ["Greater Fire Protection Potion"] = 94318,
+    ["Green Iron Boots"] = 94228, ["Green Iron Gauntlets"] = 94226, ["Green Lens"] = 94335,
+    ["Guardian Cloak"] = 94293, ["Gyromatic Micro-Adjuster"] = 94289, ["Heavy Bronze Mace"] = 94224,
+    ["Heavy Leather Ball"] = 94238, ["Heavy Mithril Axe"] = 94279, ["Heavy Quiver"] = 94243,
+    ["Heavy Scorpid Helm"] = 94349, ["Herbalist's Gloves"] = 94240,
+    ["Huge Thorium Battleaxe"] = 94331, ["Imperial Plate Chest"] = 94329,
+    ["Inlaid Mithril Cylinder"] = 94269, ["Iridescent Hammer"] = 94222,
+    ["Lesser Invisibility Potion"] = 94257, ["Lesser Mana Potion"] = 94213,
+    ["Lesser Stoneshield Potion"] = 94258, ["Lesser Troll's Blood Elixir"] = 94217,
+    ["Lesser Wizard's Robe"] = 94247, ["Lifelike Mechanical Toad"] = 94336,
+    ["Limited Invulnerability Potion"] = 94322, ["Mageweave Bag"] = 94304,
+    ["Major Rejuvenation Potion"] = 94323, ["Mana Potion"] = 94262,
+    ["Masterwork Target Dummy"] = 94334, ["Mechanical Dragonling"] = 94280,
+    ["Mechanical Repair Kit"] = 94290, ["Minor Recombobulator"] = 94232,
+    ["Mithril Frag Bomb"] = 94288, ["Mithril Spurs"] = 94328, ["Moonsight Rifle"] = 94231,
+    ["Moonsteel Broadsword"] = 94273, ["Nature Protection Potion"] = 94259,
+    ["Nightscape Shoulders"] = 94299, ["Orange Martial Shirt"] = 94312,
+    ["Orcish War Leggings"] = 94327, ["Ornate Mithril Shoulders"] = 94271,
+    ["Ornate Spyglass"] = 94229, ["Pearl-Handled Dagger"] = 94220, ["Phoenix Pants"] = 94251,
+    ["Pilferer's Gloves"] = 94242, ["Potion of Demonslaying"] = 94316, ["Practice Lock"] = 94233,
+    ["Quickdraw Quiver"] = 94297, ["Radiant Belt"] = 94326, ["Radiant Circlet"] = 94325,
+    ["Red Mageweave Pants"] = 94311, ["Red Whelp Gloves"] = 94246, ["Red Woolen Boots"] = 94252,
+    ["Rough Bronze Leggings"] = 94225, ["Runecloth Bag"] = 94353, ["Runecloth Boots"] = 94354,
+    ["Runic Leather Bracers"] = 94350, ["Runic Leather Headband"] = 94346,
+    ["Shadow Goggles"] = 94234, ["Shadow Oil"] = 94264, ["Shadow Protection Potion"] = 94214,
+    ["Shadoweave Gloves"] = 94305, ["Shadoweave Mask"] = 94358, ["Shadoweave Robe"] = 94307,
+    ["Silver Skeleton Key"] = 94223, ["Small Silk Pack"] = 94250, ["Sniper Scope"] = 94341,
+    ["Solid Sharpening Stone"] = 94275, ["Soul Pouch"] = 94360, ["Spider Silk Slippers"] = 94255,
+    ["Star Belt"] = 94309, ["Steel Plate Helm"] = 94268, ["Steel Weapon Chain"] = 94270,
+    ["Swift Boots"] = 94298, ["Thick Leather Ammo Pouch"] = 94303,
+    ["Tranquil Mechanical Yeti"] = 94342, ["Truesilver Rod"] = 94277,
+    ["Truesilver Transformer"] = 94340, ["Turtle Scale Breastplate"] = 94302,
+    ["Tuxedo Jacket"] = 94355, ["Unstable Trigger"] = 94285, ["Volcanic Breastplate"] = 94345,
+    ["White Bandit Mask"] = 94313, ["Wicked Leather Bracers"] = 94347,
+    ["Wicked Leather Pants"] = 94343, ["Wicked Mithril Blade"] = 94276,
+    ["Wild Leather Helmet"] = 94295, ["Wild Leather Shoulders"] = 94296,
+    ["Wildvine Potion"] = 94267, ["Wizardweave Turban"] = 94352,
+}
+WRIT_QUESTS["Pearl-handled Dagger"] = WRIT_QUESTS["Pearl-Handled Dagger"]
+
 -- Whether you've done a writ: turned in on this character, or the game
--- says its quest is done here (once its ID is known)
+-- says its quest is done here
 function addon:WritDone(name)
     local entry = GoldsmithDB.writHandIns and GoldsmithDB.writHandIns[name]
-    if not entry then return false end
-    if entry.done and addon.charKey and entry.done[addon.charKey] then return true end
-    if entry.questID and C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
-        return C_QuestLog.IsQuestFlaggedCompleted(entry.questID) == true
+    if entry and entry.done and addon.charKey and entry.done[addon.charKey] then return true end
+    local questID = (entry and entry.questID) or WRIT_QUESTS[name]
+    if questID and C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
+        return C_QuestLog.IsQuestFlaggedCompleted(questID) == true
     end
     return false
 end
@@ -587,8 +697,9 @@ function addon:AddWritTooltipLines(tooltip, itemName, short, writCost, data)
     -- cost per pt of rep?", then "subtract it")
     if rep and writ.cost then
         local net = writ.cost + (writCost or 0) - addon:WritPouch(level)
-        tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r cost per rep", addon:PerRepText(net / rep) .. " (after pouch)",
-            1, 1, 1, 1, 0.82, 0)
+        local r, g, b = addon:Color(addon:PerRepColor(net))
+        tooltip:AddDoubleLine("|cFF00FF00Goldsmith|r " .. (net < 0 and "made per rep" or "cost per rep"),
+            addon:PerRepText(net / rep) .. " (after pouch)", 1, 1, 1, r, g, b)
     end
 end
 
@@ -616,10 +727,32 @@ function addon:WritPouch(level)
     return p[2] and math.floor((p[1] + p[2]) / 2) or p[1]
 end
 
--- A cost per point, or what it pays back when the pouch is worth more
+-- A cost per point, or what you make per point when the pouch is worth
+-- more: "+9c", green like profit everywhere (was "9c back": user,
+-- 2026-12-26: "why does per rep say back? thats weird")
+-- Under half a copper reads "<1c", not 0 (user, 2026-12-26: "how can
+-- heavy quiver and silver skeleton key be zero cost per rep": 31c and 70c
+-- over 175 rep)
 function addon:PerRepText(per)
-    if per < 0 then return FormatGold(math.floor(-per + 0.5)) .. " back" end
-    return FormatGold(math.floor(per + 0.5))
+    local each = math.floor(math.abs(per) + 0.5)
+    local text = each == 0 and per ~= 0 and "<1c" or FormatGold(each)
+    return per < 0 and ("+" .. text) or text
+end
+
+-- Its color: profit when it pays, else `cost` (gold by default)
+function addon:PerRepColor(per, cost)
+    return per < 0 and "profit" or (cost or "gold")
+end
+
+-- A net cost, or "+16s 22c" when it pays you
+function addon:NetCostText(net)
+    if net < 0 then return "+" .. addon:FormatMoney(math.floor(-net + 0.5)) end
+    return addon:FormatMoney(math.floor(net + 0.5))
+end
+
+-- The character level a writ of this level needs, nil if none
+function addon:WritMinLevel(level)
+    return level and WRIT_MIN_LEVEL[level] or nil
 end
 
 -- A writ's level: what its hover said, else the guides'
@@ -790,7 +923,7 @@ local WRIT_IDS = {
 }
 
 -- One row per writ: { kind = "writ", name, writID, itemID, level, rep,
--- count, writCost, itemCost, pouch, net, per, hand, done, have }. Costs
+-- count, writCost, itemCost, pouch, net, per, hand, done, minLevel, have }. Costs
 -- are nil without a price.
 function addon:WritRows()
     local rows = {}
@@ -808,7 +941,7 @@ function addon:WritRows()
                 kind = "writ", name = name, writID = writID, itemID = writ.itemID, level = level, rep = rep,
                 count = writ.count, writCost = writCost, itemCost = writ.cost, pouch = pouch, net = net,
                 per = net and rep and net / rep or nil, hand = hand,
-                done = addon:WritDone(name),
+                done = addon:WritDone(name), minLevel = addon:WritMinLevel(level),
                 have = writID and (C_Item.GetItemCount(writID, true) or 0) or 0,
                 haveItem = writ.have,
             })
