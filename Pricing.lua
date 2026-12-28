@@ -413,6 +413,24 @@ function addon:NoPriceText(text)
     return text
 end
 
+-- The lowest listing of an item on your AH, only when something saw it
+-- there: a fresh search, your scan, TSM, Auctionator today. No usual or
+-- region price in its place: for recipes, where one is all you buy.
+-- A newest scan without it means none is listed.
+function addon:GetListingPrice(itemID)
+    if not itemID or TourPrices() then return nil end
+    local searched = addon:GetSearchPrice(itemID)
+    if searched then return searched end
+    local scanned, scanAge = addon:GetScanPrice(itemID)
+    if scanned then scanned = GoldsmithDB.ownScan.prices[itemID][2] or scanned end
+    if addon:OwnScanIsNewest() and scanAge ~= nil and scanAge > 0 then return nil end
+    if addon:OwnScanIsNewest() then return scanned end
+    local tsm = GetTSMValue("DBMinBuyout", itemID)
+    if tsm then return tsm end
+    if scanAge == 0 then return scanned end
+    if GetAuctionatorAge(itemID) == 0 then return addon:GetAuctionatorPrice(itemID) end
+end
+
 function addon:GetOwnScanTime()
     if not addon:Setting("ahScan") then return nil end
     return GoldsmithDB.ownScan and GoldsmithDB.ownScan.time

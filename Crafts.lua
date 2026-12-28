@@ -801,6 +801,14 @@ local function WhereToLearn(tooltip, recipe)
     end
 end
 
+-- A recipe you could buy on the AH, and when it's paid for
+local function RecipeOnAH(tooltip, item, profit)
+    local text = item.unlearned and addon:RecipeOnAHText(item.recipe, profit)
+    if not text then return end
+    Line(tooltip, "Recipe on the AH", text)
+    Why(tooltip, "The recipe's lowest listing" .. (profit and ", and how many you'd sell at today's profit to earn it back." or "."))
+end
+
 -- Hover for a Forever enchant (GetEnchantRows): what its materials cost,
 -- to charge in trade and to find the cheapest skill-ups
 local function EnchantTooltip(tooltip, item)
@@ -833,6 +841,7 @@ local function EnchantTooltip(tooltip, item)
     if info.partial then
         Note(tooltip, "Some material costs are unknown, so it costs more than this.", "warning")
     end
+    RecipeOnAH(tooltip, item)
     tooltip:AddLine(" ")
     Note(tooltip, "Enchants can't go on the AH. In trade, charge at least the cost.")
     addon:AddSkillUpLines(tooltip, item)
@@ -987,6 +996,8 @@ local function CraftTooltip(tooltip, item)
     if #ways > 0 then
         Why(tooltip, "Profit each way: what it brings, minus the cost. The AH after its 5% cut; disenchanted, the average of what it gives.")
     end
+    -- Not from a partial cost: the real profit is lower
+    RecipeOnAH(tooltip, item, not info.partial and info.profit or nil)
     -- After the price, not under "How": next to "all silver" it read as
     -- part of the mix (user, 2026-10-16)
     if item.tier then TopTierOutOfReach(tooltip, item) end

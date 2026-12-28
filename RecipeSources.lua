@@ -22,7 +22,8 @@ local addon = _G.Goldsmith or {}
 -- npcID, cost } }, items = { itemID } } }, items, npcs, quests, colors = {
 -- [recipeID] = { yellow, grey } }, skill = { [recipeID] = Forever's },
 -- extra = { [recipeID] = { vendor = { name, area, map, x, y }, need = what
--- unlocks it } } }
+-- unlocks it } }, teach = { [recipeID] = the item that teaches it, when it
+-- can go on the AH } }
 
 local EMPTY = { recipes = {}, items = {}, npcs = {}, quests = {} }
 -- Loaded the first time it's needed (LoadOnDemand), so it takes no memory
@@ -246,11 +247,11 @@ local function WTSources(recipe, r)
     local d = WhatsTraining()
     local w = d and recipe and recipe.recipeID and d.recipes[recipe.recipeID]
     if type(w) ~= "table" then return nil end
-    local list, cost = {}, {}
+    local list, cost, limited = {}, {}, {}
     for _, t in ipairs(r and r.trainers or {}) do cost[t[1]] = t[2] end
     for _, itemID in ipairs(r and r.items or {}) do
         local it = Data().items[itemID]
-        for _, v in ipairs(it and it.vendors or {}) do cost[v[1]] = it.price end
+        for _, v in ipairs(it and it.vendors or {}) do cost[v[1]], limited[v[1]] = it.price, v[2] end
     end
     local function Add(kind, indexes, fields)
         local found = {}
@@ -258,6 +259,8 @@ local function WTSources(recipe, r)
             local s = WTSource(d, index)
             if s then
                 s.kind, s.cost = kind, s.npcID and cost[s.npcID]
+                -- One in stock at Saenorion, already sold (user, 2026-12-27)
+                s.limited = kind == "vendor" and s.npcID and limited[s.npcID] or nil
                 for k, v in pairs(fields or {}) do s[k] = v end
                 table.insert(found, s)
             end
@@ -415,7 +418,7 @@ function addon:RecipeWhereToLearn(tooltip, recipe, seenInGame)
         if s.kind == "trainer" then
             Pair("Trainer: " .. SourceText(s), s.cost and s.cost > 0 and Money(s.cost) or (fromWT and "" or "free"))
         elseif s.kind == "vendor" then
-            Pair("Vendor: " .. SourceText(s), (s.cost and Money(s.cost) or "") .. (s.limited and " · limited" or ""))
+            Pair("Vendor: " .. SourceText(s), (s.cost and Money(s.cost) or "") .. (s.limited and " · limited stock" or ""))
         elseif s.kind == "quest" then
             Pair("Quest: " .. s.quest[1] .. ((s.npc or s.place) and (", from " .. SourceText(s)) or ""), s.quest[2] and ("level " .. s.quest[2]) or "")
         elseif s.kind == "drop" then
@@ -449,6 +452,24 @@ function addon:RecipeWhereToLearn(tooltip, recipe, seenInGame)
     return true
 end
 
+-- What a recipe costs on the AH, and how many sold crafts pay for it (user,
+-- 2026-12-27: "is any of this the price of the recipe on the AH?"):
+-- "1g 20s, pays off after 4 sold". nil when none is listed.
+function addon:RecipeOnAHText(recipe, profit)
+    if not (addon.isForever and recipe and recipe.recipeID) then return nil end
+    local best
+    local function Try(itemID)
+        local price = addon:GetListingPrice(itemID)
+        if price and price > 0 and (not best or price < best) then best = price end
+    end
+    Try(Data().teach and Data().teach[recipe.recipeID])
+    local r = Info(recipe)
+    for _, itemID in ipairs(r and r.items or {}) do Try(itemID) end
+    if not best then return nil end
+    if not (profit and profit > 0) then return Money(best) end
+    return string.format("%s, pays off after %s sold", Money(best), addon:FormatCount(math.ceil(best / profit)))
+end
+
 -- After the row's name: "trainer in Orgrimmar", "vendor in Tanaris",
 -- "world drop", "drop: Moam", "quest"
 function addon:RecipeSourceShort(recipe)
@@ -457,7 +478,7 @@ function addon:RecipeSourceShort(recipe)
     if not s then return nil end
     if s.kind == "trainer" or s.kind == "vendor" then
         local place = SpotOf(s)
-        return s.kind .. " in " .. (place and place.zone or "?")
+        return s.kind .. " in " .. (place and place.zone or "?") .. (s.limited and " · limited" or "")
     elseif s.kind == "drop" then
         return (s.how or "Drop"):lower() .. ": " .. (s.name or s.npc[1])
     elseif s.kind == "zone" then

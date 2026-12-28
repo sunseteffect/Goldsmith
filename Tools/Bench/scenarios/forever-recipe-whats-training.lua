@@ -48,6 +48,10 @@ end
 local function Say(id) local t = Tip() addon:RecipeWhereToLearn(t, { recipeID = id }, false) return t.lines end
 local t = Say(990001)
 bench.Has("its place, our price", t, "Vendor: Qia, Winterspring 61, 37 | 1g 60s", true)
+GoldsmithRecipeData.items[1].vendors[1][2] = 1
+bench.Has("limited stock: says so", Say(990001), "1g 60s · limited stock", true)
+bench.Equal("on the row too", addon:RecipeSourceShort({ recipeID = 990001 }), "vendor in Winterspring · limited")
+GoldsmithRecipeData.items[1].vendors[1][2] = nil
 bench.Has("says where from", t, "From What's Training.", true)
 t = Say(1290001)
 bench.Has("a new recipe, nearest trainer first", { t[2] }, "Trainer: Near, Stranglethorn Vale 32, 29", true)
