@@ -20,7 +20,9 @@ local addon = _G.Goldsmith or {}
 --
 -- GoldsmithRecipeData = { recipes = { [recipeID] = { skill, trainers = { {
 -- npcID, cost } }, items = { itemID } } }, items, npcs, quests, colors = {
--- [recipeID] = { yellow, grey } }, skill = { [recipeID] = Forever's } }
+-- [recipeID] = { yellow, grey } }, skill = { [recipeID] = Forever's },
+-- extra = { [recipeID] = { vendor = { name, area, map, x, y }, need = what
+-- unlocks it } } }
 
 local EMPTY = { recipes = {}, items = {}, npcs = {}, quests = {} }
 -- Loaded the first time it's needed (LoadOnDemand), so it takes no memory
@@ -159,14 +161,19 @@ function VanillaSkill(recipe)
     return best
 end
 
--- Not learned yet's number: a trainer you opened, else the database, else
--- the old guess
+-- Not learned yet's number: a trainer you opened, else the database's when
+-- it's sure, else none. The guess from the grey level said ~270 for the tier
+-- patterns, which need 300 (user, 2026-12-27: "doesn't look right it
+-- shouldn't be guessing"). A recipe with no number is left out of Not
+-- learned yet; a search still finds it. Only without Goldsmith Recipes is
+-- the guess all there is.
 local baseSkillNeeded = addon.SkillNeeded
 function addon:SkillNeeded(item)
     local text, needed, exact = baseSkillNeeded(self, item)
     if exact or not (item.unlearned and item.recipe) then return text, needed, exact end
     local skill, sure = KnownSkill(item.recipe)
-    if skill then return (sure and "" or "~") .. skill, skill, sure end
+    if skill and sure then return tostring(skill), skill, true end
+    if Data().skill then return nil end
     return text, needed, exact
 end
 
@@ -306,6 +313,11 @@ local function Sources(recipe)
     local r = Info(recipe)
     local fromWT = WTSources(recipe, r)
     if fromWT then return fromWT, r, true end
+    local extra = recipe and recipe.recipeID and Data().extra and Data().extra[recipe.recipeID]
+    local v = extra and extra.vendor
+    if v then
+        return { { kind = "vendor", name = v.name, place = { zone = AreaName(v.area) or "?", mapID = v.map, x = v.x, y = v.y } } }, r, false, true
+    end
     if not r then return nil end
     local list = {}
     local trainers = {}
@@ -378,11 +390,11 @@ local LINES = 4
 -- Lines for the Crafts hover. Returns true when it said something, so
 -- Crafts' own "not seen anywhere" note is left out.
 function addon:RecipeWhereToLearn(tooltip, recipe, seenInGame)
-    local list, _, fromWT = Sources(recipe)
+    local list, _, fromWT, checked = Sources(recipe)
     if not list then
         if Data() ~= EMPTY and recipe and recipe.recipeID and recipe.recipeID > 100000 then
             if not seenInGame then tooltip:AddLine("Where to learn it", 1, 1, 1) end
-            tooltip:AddLine("New in WoW Forever: not in the vanilla database.", 0.6, 0.6, 0.6, true)
+            tooltip:AddLine("Nobody has recorded where yet.", 0.6, 0.6, 0.6, true)
             return true
         end
         return false
@@ -392,7 +404,7 @@ function addon:RecipeWhereToLearn(tooltip, recipe, seenInGame)
         tooltip:AddLine("Only the other faction can get it.", 1, 0.6, 0.2, true)
         return true
     end
-    tooltip:AddLine(seenInGame and (fromWT and "Also, from What's Training" or "Also, from the vanilla database") or "Where to learn it", 1, 1, 1)
+    tooltip:AddLine(seenInGame and (fromWT and "Also, from What's Training" or (checked and "Also" or "Also, from the vanilla database")) or "Where to learn it", 1, 1, 1)
     local function Pair(left, right, rr, rg, rb)
         tooltip:AddDoubleLine("    " .. left, right or "", 0.8, 0.8, 0.8, rr or 1, rg or 1, rb or 1)
     end
@@ -416,6 +428,9 @@ function addon:RecipeWhereToLearn(tooltip, recipe, seenInGame)
             Pair(string.format("World drop, from mobs level %d-%d", s.levels[1], s.levels[2]), "rare", 0.6, 0.6, 0.6)
         end
     end
+    -- What unlocks it (user, 2026-12-27: the tier patterns)
+    local extra = Data().extra and Data().extra[recipe.recipeID]
+    if extra and extra.need then tooltip:AddLine("    Needs: " .. extra.need, 1, 0.6, 0.2, true) end
     local trainer = list[1].kind == "trainer" and list[1]
     if trainer and trainer.more and trainer.more > 0 then
         tooltip:AddLine(string.format("    and %d more trainers", trainer.more), 0.6, 0.6, 0.6)
@@ -426,7 +441,7 @@ function addon:RecipeWhereToLearn(tooltip, recipe, seenInGame)
     if item and item.faction and item.faction ~= Side() then
         tooltip:AddLine(item.faction == "A" and "Only the Alliance can learn it." or "Only the Horde can learn it.", 1, 0.6, 0.2, true)
     end
-    if not fromWT then
+    if not fromWT and not checked then
         tooltip:AddLine("From the vanilla database; Forever may differ.", 0.5, 0.5, 0.5, true)
     elseif not seenInGame then
         tooltip:AddLine("From What's Training.", 0.5, 0.5, 0.5, true)

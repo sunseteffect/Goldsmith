@@ -831,6 +831,9 @@ local function CraftTooltip(tooltip, item)
         if skillNeeded then
             tooltip:AddLine(" ")
             tooltip:AddLine("Needs " .. recipe.profession .. " " .. skillNeeded, 1, 1, 1)
+        elseif addon.isForever then
+            tooltip:AddLine(" ")
+            Note(tooltip, "The skill it needs isn't known yet.")
         end
         if recipe.source then
             tooltip:AddLine(" ")
