@@ -316,6 +316,19 @@ function addon:SkillNeeded(item)
     return nil
 end
 
+-- "Transmute: Undeath to Water · 47h cooldown": a transmute's row has the
+-- name of what it makes, so two ways to make Essence of Water looked alike,
+-- and Legionite Bar read as a smelt (user, 2026-12-27: "can we make that
+-- more clear here?"). The cooldown alone for other recipes with one.
+function addon:RecipeKindText(recipe)
+    if not recipe then return nil end
+    local parts = {}
+    if recipe.name and recipe.name:find("^Transmute") and recipe.name ~= recipe.outputName then parts[1] = recipe.name end
+    local length = addon.CooldownLength and addon:CooldownLength(recipe.recipeID)
+    if length then table.insert(parts, length .. " cooldown") end
+    return #parts > 0 and table.concat(parts, " · ") or nil
+end
+
 -- After the recipe's name (user, 2026-11-06: the hover was too slow to find
 -- what can be learned): green if that character can learn it now, red if
 -- not yet, grey when only an estimate says they might.
@@ -491,6 +504,8 @@ local function FillCraftRow(row, item)
     elseif other then
         whoText = (info.concentrate and "concentration on " or "on ") .. other
     end
+    local kind = not item.salvage and not item.enchant and addon:RecipeKindText(item.recipe)
+    if kind then whoText = kind .. (whoText and (" · " .. whoText) or "") end
     if whoText then
         local _, _, _, x = cells.item:GetPoint(1)
         cells.item:SetPoint("LEFT", row, "LEFT", x, 7)
@@ -831,6 +846,8 @@ local function CraftTooltip(tooltip, item)
     else
         addon:AddItemDescription(tooltip, itemID)
     end
+    local kind = addon:RecipeKindText(recipe)
+    if kind then tooltip:AddLine(kind, 1, 1, 1, true) end
     if item.unlearned then
         -- Not learned yet: what it'd make if learned today, and where
         Note(tooltip, string.format("Not learned yet. Costed with %s skill and stats as they are now, as if learned today.",

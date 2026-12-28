@@ -105,6 +105,31 @@ local function Read(recipeID)
     }
 end
 
+-- How long a recipe's cooldown is, as "47h" or "7-day", or nil without one.
+-- The game says for recipes you haven't learned too; else what a character
+-- who has it saved.
+local lengths = {}
+function addon:CooldownLength(recipeID)
+    if not recipeID then return nil end
+    local seconds = lengths[recipeID]
+    if seconds == nil then
+        local found, secret = Read(recipeID)
+        seconds = found and (found.chargeSeconds or found.duration)
+        if not seconds then
+            for _, c in pairs(GoldsmithDB.characters) do
+                local saved = c.cooldowns and c.cooldowns[recipeID]
+                seconds = seconds or (saved and (saved.chargeSeconds or saved.duration))
+            end
+        end
+        if not secret then lengths[recipeID] = seconds or false end
+    end
+    if not seconds then return nil end
+    local hours = math.floor(seconds / 3600 + 0.5)
+    if hours >= 48 and hours % 24 == 0 then return string.format("%d-day", hours / 24) end
+    if hours >= 1 then return hours .. "h" end
+    return string.format("%dm", math.floor(seconds / 60 + 0.5))
+end
+
 -- "Midnight Alchemy", for the expansion (needs the profession's data loaded)
 local function SkillLineOf(recipeID)
     if not C_TradeSkillUI.GetTradeSkillLineForRecipe then return nil end
