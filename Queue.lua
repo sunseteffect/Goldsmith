@@ -589,7 +589,7 @@ local function SalvagePlan(row, salvageRows, useOnHand, pool)
     local itemID, remaining = row.entry.salvageID, row.remaining
     local found = salvageRows[itemID]
     local s = found and found.salvage
-    local name = (s and s.inputName) or C_Item.GetItemNameByID(itemID) or ("item " .. itemID)
+    local name = (s and s.inputName) or addon:KnownItemName(itemID)
     row.verb = found and found.recipe.outputName:match("^(%S+)") or "Salvage"
     row.inputName = name
     row.recipe = { outputName = row.verb .. " " .. name,
@@ -641,7 +641,7 @@ end
 -- next's spend includes it.
 local function StockPlan(row)
     local itemID = row.entry.stockID
-    local name = row.entry.name or C_Item.GetItemNameByID(itemID) or ("item " .. itemID)
+    local name = row.entry.name or addon:KnownItemName(itemID)
     row.recipe = { outputName = "Stock up: " .. name }
     row.stockName = name
     -- With a fresh search, the listings walked for all of it (SalvagePlan)
@@ -980,7 +980,8 @@ end
 -- was on, so the next entry's bank items took a second trip (user,
 -- 2026-11-10: "i just didn't know"). From what every entry counts on of
 -- what you hold (q.pool), less what's in your bags and mailbox. Returns
--- { { itemID, name, quantity } } by name.
+-- { { itemID, name, quantity } } by name (KnownItemName: "Bank: 3 item
+-- 1705" until the game had loaded Lesser Moonstone; user, 2026-12-27).
 function addon:QueueFromBank(q)
     local list = {}
     -- With the bank left out, nothing is counted from it to take out
@@ -993,7 +994,7 @@ function addon:QueueFromBank(q)
             local take = math.min(all - bags, math.ceil(used - bags - mail - 0.0001))
             if take > 0 then
                 table.insert(list, { itemID = itemID, quantity = take,
-                    name = C_Item.GetItemNameByID(itemID) or ("item " .. itemID) })
+                    name = addon:KnownItemName(itemID) })
             end
         end
     end
@@ -1019,7 +1020,7 @@ function addon:QueueStops(q)
         local n = used > 0 and addon.InMailCount and addon:InMailCount(itemID) or 0
         if n > 0 then
             table.insert(mail, { itemID = itemID, quantity = math.min(n, math.ceil(used - 0.0001)),
-                name = C_Item.GetItemNameByID(itemID) or ("item " .. itemID) })
+                name = addon:KnownItemName(itemID) })
         end
     end
     if #mail > 0 then
