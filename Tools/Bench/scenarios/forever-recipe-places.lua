@@ -35,7 +35,8 @@ bench.Check("nor for a Forever recipe", not addon:RecipeWhereToLearn(t, { recipe
 bench.Equal("nor after the name", addon:RecipeSourceShort(recipe), nil)
 bench.Check("nothing to pin", not addon:CanPinRecipe(recipe))
 bench.Equal("skill: the guess", (addon:SkillNeeded({ unlearned = true, recipe = recipe })), "~240")
-bench.Equal("the data addon asked for once", table.concat(loads, " "), "GoldsmithRecipes")
+table.sort(loads)
+bench.Equal("each data addon asked for once", table.concat(loads, " "), "GoldsmithRecipes WhatsTraining_RecipeSources")
 
 GoldsmithRecipeData = {
     recipes = { [990001] = { items = { 1 } }, [990002] = { skill = 110, trainers = { { 11, 500 }, { 12, 400 } } } },

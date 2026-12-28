@@ -12,9 +12,15 @@ local addon = _G.Goldsmith or {}
 -- goes in this addon. Without it, only what you've seen in game shows.
 -- What you've seen comes first either way: Forever isn't pure vanilla.
 --
+-- With the What's Training? addon, places come from it (user, 2026-12-27:
+-- "you can use whats training because i like we it has already. if no whats
+-- training installed for some reason then default to what goldsmith has"):
+-- its recipe places addon is made for Forever, new recipes included. Read
+-- live, never copied or changed.
+--
 -- GoldsmithRecipeData = { recipes = { [recipeID] = { skill, trainers = { {
 -- npcID, cost } }, items = { itemID } } }, items, npcs, quests, colors = {
--- [recipeID] = { yellow, grey } } }
+-- [recipeID] = { yellow, grey } }, skill = { [recipeID] = Forever's } }
 
 local EMPTY = { recipes = {}, items = {}, npcs = {}, quests = {} }
 -- Loaded the first time it's needed (LoadOnDemand), so it takes no memory
@@ -126,8 +132,22 @@ local function Info(recipe)
     return recipe and recipe.recipeID and Data().recipes[recipe.recipeID]
 end
 
--- The exact skill: a trainer's number, else the recipe item's
-local function ExactSkill(recipe)
+-- The skill a recipe needs, and whether it's sure. Forever's own number
+-- (GoldsmithRecipeData.skill) matched 310 of 312 seen at trainers
+-- (2026-12-27). Vanilla's (a trainer's, else the recipe item's) is right
+-- when the recipe turns grey where vanilla's does (187 of 187); a moved one
+-- moved about as far as its grey did.
+local VanillaSkill
+local function KnownSkill(recipe)
+    local forever = recipe and recipe.recipeID and Data().skill and Data().skill[recipe.recipeID]
+    if forever then return forever, true end
+    local skill = VanillaSkill(recipe)
+    if not skill then return nil end
+    local v = Data().colors and Data().colors[recipe.recipeID]
+    if not (v and recipe.grayLevel) then return skill, false end
+    return math.max(skill + recipe.grayLevel - v[2], 1), recipe.grayLevel == v[2]
+end
+function VanillaSkill(recipe)
     local r = Info(recipe)
     if not r then return nil end
     if r.skill and r.skill > 0 then return r.skill end
@@ -145,8 +165,8 @@ local baseSkillNeeded = addon.SkillNeeded
 function addon:SkillNeeded(item)
     local text, needed, exact = baseSkillNeeded(self, item)
     if exact or not (item.unlearned and item.recipe) then return text, needed, exact end
-    local skill = ExactSkill(item.recipe)
-    if skill then return tostring(skill), skill, true end
+    local skill, sure = KnownSkill(item.recipe)
+    if skill then return (sure and "" or "~") .. skill, skill, sure end
     return text, needed, exact
 end
 
@@ -162,8 +182,130 @@ local function Distance(npc)
     return npc and YardsTo(npc[5], npc[6], npc[7]) or math.huge
 end
 
+-- What's Training's places: WhatsTraining_RecipeSourcesData = { sources = {
+-- { kind, id, name, side, places = { { area, map, pins = { x, y, ... } (0-100),
+-- areaWaypoints = { x, y } (0-1) } } } }, recipes = { [recipeID] = { trainers,
+-- vendors, drops, quests, other } } }, the lists pointing into sources
+local wtAsked = false
+local function WhatsTraining()
+    if not addon.isForever then return nil end
+    if not WhatsTraining_RecipeSourcesData and not wtAsked then
+        wtAsked = true
+        local load = C_AddOns and C_AddOns.LoadAddOn or LoadAddOn
+        if load then pcall(load, "WhatsTraining_RecipeSources") end
+    end
+    local d = WhatsTraining_RecipeSourcesData
+    return type(d) == "table" and type(d.recipes) == "table" and type(d.sources) == "table" and d or nil
+end
+
+local function AreaName(area)
+    local name = area and C_Map.GetAreaInfo and C_Map.GetAreaInfo(area)
+    return name and name ~= "" and name or nil
+end
+
+-- Yards to a spot on a zone map, huge when it's on another continent
+local function MapYards(place)
+    if not (place.x and UnitPosition and C_Map.GetWorldPosFromMapPos and CreateVector2D) then return math.huge end
+    local ok, continent, pos = pcall(C_Map.GetWorldPosFromMapPos, place.mapID, CreateVector2D(place.x, place.y))
+    if not (ok and continent and pos) then return math.huge end
+    return YardsTo(continent, pos:GetXY()) or math.huge
+end
+
+-- One of its sources as { name, place }, at its nearest spot, or nil when
+-- it's the other side's
+local function WTSource(d, index)
+    local s = d.sources[index]
+    if not s then return nil end
+    local side = Side()
+    if s.side and side and s.side:sub(1, 1) ~= side then return nil end
+    local best, bestYards
+    for _, p in ipairs(s.places or {}) do
+        local info = p.map and C_Map.GetMapInfo and C_Map.GetMapInfo(p.map)
+        local place = { zone = AreaName(p.area) or (info and info.name) or "?", mapID = p.map }
+        if p.pins and p.pins[2] then place.x, place.y = p.pins[1] / 100, p.pins[2] / 100
+        elseif p.areaWaypoints and p.areaWaypoints[2] then place.x, place.y = p.areaWaypoints[1], p.areaWaypoints[2] end
+        if not place.mapID then place.x, place.y = nil, nil end
+        local yards = MapYards(place)
+        if not best or yards < bestYards then best, bestYards = place, yards end
+    end
+    return { name = s.name or "?", place = best or { zone = "?" }, yards = bestYards or math.huge, npcID = s.kind == "npc" and s.id or nil }
+end
+
+local DROP_HOW = { fishing = "Fishing", pickpocket = "Pickpocket", container = "Container", object = "Object" }
+
+-- Same list as Sources, from What's Training. Prices come from Goldsmith
+-- Recipes when it has that vendor or trainer: What's Training has none.
+local function WTSources(recipe, r)
+    local d = WhatsTraining()
+    local w = d and recipe and recipe.recipeID and d.recipes[recipe.recipeID]
+    if type(w) ~= "table" then return nil end
+    local list, cost = {}, {}
+    for _, t in ipairs(r and r.trainers or {}) do cost[t[1]] = t[2] end
+    for _, itemID in ipairs(r and r.items or {}) do
+        local it = Data().items[itemID]
+        for _, v in ipairs(it and it.vendors or {}) do cost[v[1]] = it.price end
+    end
+    local function Add(kind, indexes, fields)
+        local found = {}
+        for _, index in ipairs(indexes or {}) do
+            local s = WTSource(d, index)
+            if s then
+                s.kind, s.cost = kind, s.npcID and cost[s.npcID]
+                for k, v in pairs(fields or {}) do s[k] = v end
+                table.insert(found, s)
+            end
+        end
+        table.sort(found, function(a, b)
+            if a.yards ~= b.yards then return a.yards < b.yards end
+            return a.name < b.name
+        end)
+        for i, s in ipairs(found) do
+            s.more = kind == "trainer" and i == 1 and #found - 1 or nil
+            table.insert(list, s)
+        end
+    end
+    Add("trainer", w.trainers)
+    Add("vendor", w.vendors)
+    for _, q in ipairs(w.quests or {}) do
+        for _, a in ipairs(q.alternatives or {}) do
+            local mine = not a.sides or #a.sides == 0
+            for _, side in ipairs(a.sides or {}) do mine = mine or side:sub(1, 1) == Side() end
+            if mine then
+                local quest = { q.name or "a quest", a.level or q.level }
+                Add("quest", a.starts, { quest = quest })
+                if not (a.starts and a.starts[1]) then table.insert(list, { kind = "quest", quest = quest }) end
+            end
+        end
+    end
+    for _, drop in ipairs(w.drops or {}) do
+        local how = DROP_HOW[drop.method or drop.category] or "Drop"
+        if drop.sources and drop.sources[1] then
+            Add("drop", drop.sources, { how = how })
+        elseif drop.category == "world" and drop.levels then
+            table.insert(list, { kind = "world", levels = drop.levels })
+        else
+            local zone = AreaName(drop.area) or (drop.instance and GetRealZoneText and GetRealZoneText(drop.instance))
+            if zone and zone ~= "" then table.insert(list, { kind = "zone", how = how, zone = zone }) end
+        end
+    end
+    for tag, a in pairs(w.acquisition or {}) do
+        if tag == "world_object" then
+            local objects = {}
+            for _, o in ipairs(a) do table.insert(objects, o.source) end
+            Add("drop", objects, { how = "Object" })
+        elseif tag == "crafted" and a.item then
+            table.insert(list, { kind = "crafted", name = d.itemNames and d.itemNames[a.item] or addon:KnownItemName(a.item) })
+        end
+    end
+    -- Listed, but with nothing it can name: Goldsmith's own data may
+    if #list == 0 and not (w.trainers or w.vendors or w.quests) then return nil end
+    return list
+end
+
 local function Sources(recipe)
     local r = Info(recipe)
+    local fromWT = WTSources(recipe, r)
+    if fromWT then return fromWT, r, true end
     if not r then return nil end
     local list = {}
     local trainers = {}
@@ -207,6 +349,9 @@ local function Sources(recipe)
     return list, r
 end
 
+local function SpotOf(s)
+    return s.place or (s.npc and PlaceAt(s.npc[5], s.npc[6], s.npc[7]))
+end
 local function Place(npc)
     return npc and PlaceAt(npc[5], npc[6], npc[7])
 end
@@ -215,6 +360,11 @@ end
 local function NpcText(npc)
     if not npc then return "?" end
     return npc[1] .. ", " .. PlaceText(Place(npc))
+end
+
+local function SourceText(s)
+    if s.place then return s.name .. ", " .. PlaceText(s.place) end
+    return NpcText(s.npc)
 end
 
 local function Chance(c)
@@ -228,7 +378,7 @@ local LINES = 4
 -- Lines for the Crafts hover. Returns true when it said something, so
 -- Crafts' own "not seen anywhere" note is left out.
 function addon:RecipeWhereToLearn(tooltip, recipe, seenInGame)
-    local list = Sources(recipe)
+    local list, _, fromWT = Sources(recipe)
     if not list then
         if Data() ~= EMPTY and recipe and recipe.recipeID and recipe.recipeID > 100000 then
             if not seenInGame then tooltip:AddLine("Where to learn it", 1, 1, 1) end
@@ -242,7 +392,7 @@ function addon:RecipeWhereToLearn(tooltip, recipe, seenInGame)
         tooltip:AddLine("Only the other faction can get it.", 1, 0.6, 0.2, true)
         return true
     end
-    tooltip:AddLine(seenInGame and "Also, from the vanilla database" or "Where to learn it", 1, 1, 1)
+    tooltip:AddLine(seenInGame and (fromWT and "Also, from What's Training" or "Also, from the vanilla database") or "Where to learn it", 1, 1, 1)
     local function Pair(left, right, rr, rg, rb)
         tooltip:AddDoubleLine("    " .. left, right or "", 0.8, 0.8, 0.8, rr or 1, rg or 1, rb or 1)
     end
@@ -251,13 +401,17 @@ function addon:RecipeWhereToLearn(tooltip, recipe, seenInGame)
         if shown >= LINES then break end
         shown = shown + 1
         if s.kind == "trainer" then
-            Pair("Trainer: " .. NpcText(s.npc), s.cost and s.cost > 0 and Money(s.cost) or "free")
+            Pair("Trainer: " .. SourceText(s), s.cost and s.cost > 0 and Money(s.cost) or (fromWT and "" or "free"))
         elseif s.kind == "vendor" then
-            Pair("Vendor: " .. NpcText(s.npc), Money(s.cost) .. (s.limited and " · limited" or ""))
+            Pair("Vendor: " .. SourceText(s), (s.cost and Money(s.cost) or "") .. (s.limited and " · limited" or ""))
         elseif s.kind == "quest" then
-            Pair("Quest: " .. s.quest[1] .. (s.npc and (", from " .. NpcText(s.npc)) or ""), "level " .. (s.quest[2] or "?"))
+            Pair("Quest: " .. s.quest[1] .. ((s.npc or s.place) and (", from " .. SourceText(s)) or ""), s.quest[2] and ("level " .. s.quest[2]) or "")
         elseif s.kind == "drop" then
-            Pair("Drop: " .. NpcText(s.npc), Chance(s.chance))
+            Pair((s.how or "Drop") .. ": " .. SourceText(s), Chance(s.chance))
+        elseif s.kind == "zone" then
+            Pair(s.how .. ": " .. s.zone)
+        elseif s.kind == "crafted" then
+            Pair("Crafted: " .. s.name)
         elseif s.kind == "world" then
             Pair(string.format("World drop, from mobs level %d-%d", s.levels[1], s.levels[2]), "rare", 0.6, 0.6, 0.6)
         end
@@ -272,7 +426,11 @@ function addon:RecipeWhereToLearn(tooltip, recipe, seenInGame)
     if item and item.faction and item.faction ~= Side() then
         tooltip:AddLine(item.faction == "A" and "Only the Alliance can learn it." or "Only the Horde can learn it.", 1, 0.6, 0.2, true)
     end
-    tooltip:AddLine("From the vanilla database; Forever may differ.", 0.5, 0.5, 0.5, true)
+    if not fromWT then
+        tooltip:AddLine("From the vanilla database; Forever may differ.", 0.5, 0.5, 0.5, true)
+    elseif not seenInGame then
+        tooltip:AddLine("From What's Training.", 0.5, 0.5, 0.5, true)
+    end
     return true
 end
 
@@ -283,10 +441,14 @@ function addon:RecipeSourceShort(recipe)
     local s = list and list[1]
     if not s then return nil end
     if s.kind == "trainer" or s.kind == "vendor" then
-        local place = Place(s.npc)
+        local place = SpotOf(s)
         return s.kind .. " in " .. (place and place.zone or "?")
     elseif s.kind == "drop" then
-        return "drop: " .. s.npc[1]
+        return (s.how or "Drop"):lower() .. ": " .. (s.name or s.npc[1])
+    elseif s.kind == "zone" then
+        return s.how:lower() .. " in " .. s.zone
+    elseif s.kind == "crafted" then
+        return "crafted"
     elseif s.kind == "world" then
         return "world drop"
     elseif s.kind == "quest" then
@@ -298,8 +460,8 @@ end
 local function PinTarget(recipe)
     local list = Sources(recipe)
     for _, s in ipairs(list or {}) do
-        if s.npc then
-            local place = Place(s.npc)
+        if s.npc or s.place then
+            local place = SpotOf(s)
             if place and place.mapID and place.x then return s, place end
         end
     end
@@ -312,7 +474,7 @@ end
 function addon:PinRecipe(recipe)
     local s, place = PinTarget(recipe)
     if not s then return false end
-    return addon:SetVendorWaypoint({ mapID = place.mapID, x = place.x, y = place.y, zone = place.zone, name = s.npc[1] })
+    return addon:SetVendorWaypoint({ mapID = place.mapID, x = place.x, y = place.y, zone = place.zone, name = s.name or s.npc[1] })
 end
 
 -- A recipe item's hover (Plans: Heavy Mithril Helm): what crafting it pays
