@@ -367,6 +367,14 @@ function addon:KeepWorthLearning(items)
     return kept
 end
 
+-- The Can learn box: the skill for it now, by a sure number (user,
+-- 2026-12-27: "can we add a can learn check box filter that is only
+-- available when looking at not learned?")
+function addon:CanLearnNow(item)
+    local _, needed, exact = addon:SkillNeeded(item)
+    return needed ~= nil and exact == true and SkillOf(item) >= needed
+end
+
 -- Skill-up arrow after a recipe's name (Forever), the profession window's
 -- own icons: orange, yellow, green while it still gives skill, nothing once
 -- grey. The color is saved when that character's profession window updates
@@ -4408,6 +4416,11 @@ local function Create(parent)
             addon.RefreshWindow()
         end)
         table.insert(view.filters, view.skillUp)
+        -- In its place on Not learned yet, where nothing gives a point yet
+        view.canLearn = UI.Checkbox(list, "Can learn", function(checked)
+            ui.craftsCanLearn = checked or nil
+            addon.RefreshWindow()
+        end)
     end
     -- Ignored items (right-click a craft) are hidden unless this is on
     view.showIgnored = UI.Checkbox(list, "Show ignored (0)", function(checked)
@@ -4442,6 +4455,7 @@ local function Create(parent)
         if i == 1 then check:SetPoint("TOPLEFT", 0, FILTER_ROW_TOP)
         else check:SetPoint("LEFT", view.filters[i - 1], "RIGHT", 18, 0) end
     end
+    if view.canLearn then view.canLearn:SetPoint("LEFT", view.hideGear, "RIGHT", 18, 0) end
 
     -- "Showing: Best crafts right now (5)  x" after following a link from
     -- the Overview; click to show everything again
@@ -4515,6 +4529,12 @@ local function Create(parent)
         Explain(view.skillUp, function(tooltip)
             tooltip:AddLine("Has skill up", 1, 1, 1)
             Say(tooltip, "Only crafts that still give a skill point to the character making them.")
+        end)
+    end
+    if view.canLearn then
+        Explain(view.canLearn, function(tooltip)
+            tooltip:AddLine("Can learn", 1, 1, 1)
+            Say(tooltip, "Only recipes the character has the skill for now. Some also need reputation or a quest: hover the recipe.")
         end)
     end
     Explain(view.showIgnored, function(tooltip)
@@ -4717,6 +4737,7 @@ local function Refresh(v, state)
     v.onlyMine:SetChecked(ui.craftsOnlyMine == true)
     v.hideGear:SetChecked(ui.craftsGear == "hide")
     if v.skillUp then v.skillUp:SetChecked(ui.craftsSkillUp == true) end
+    if v.canLearn then v.canLearn:SetChecked(ui.craftsCanLearn == true) end
     v.showIgnored:SetChecked(ui.craftsShowIgnored == true)
     SetCheckLabel(v.showIgnored, string.format("Show ignored (%d)", #addon:GetIgnoredItems()))
 
@@ -4734,6 +4755,12 @@ local function Refresh(v, state)
     -- Not learned yet: its own rows (searchable); concentration works as
     -- for your crafts (most enchant profit is with it)
     local unlearnedMode = not focus and CraftsShow() == "unlearned"
+    if v.canLearn then
+        v.canLearn:SetShown(unlearnedMode)
+        v.skillUp:SetShown(not focus and not unlearnedMode)
+        v.showIgnored:ClearAllPoints()
+        v.showIgnored:SetPoint("LEFT", unlearnedMode and v.canLearn or v.skillUp, "RIGHT", 18, 0)
+    end
     -- "cooldown" lists every recipe with a cooldown on any of your
     -- characters, ready or not (Idea Board, 2026-10-28; built 2026-11-10).
     -- Cooldowns were only on the Characters card hover and Do this next.
@@ -4839,6 +4866,14 @@ local function Refresh(v, state)
             or addon:GetRecipeExpansion(item.recipe)) or nil
     end
     if unlearnedMode and addon.isForever and not searching then items = addon:KeepWorthLearning(items) end
+    local canLearnOnly = unlearnedMode and addon.isForever and ui.craftsCanLearn == true
+    if canLearnOnly then
+        local kept = {}
+        for _, item in ipairs(items) do
+            if addon:CanLearnNow(item) then table.insert(kept, item) end
+        end
+        items = kept
+    end
     if focus then
         local kept = {}
         for _, item in ipairs(items) do
@@ -4889,7 +4924,8 @@ local function Refresh(v, state)
     end
     v.list:SetColumns(columns)
     if unlearnedMode then
-        v.list:SetEmptyText(searching and "No recipe you haven't learned matches."
+        v.list:SetEmptyText(canLearnOnly and "Nothing you can learn now. Untick Can learn to see what's coming up."
+            or searching and "No recipe you haven't learned matches."
             or string.format("No %srecipes left to learn found yet. Open each profession's window on the character who has it, so Goldsmith can see which recipes you haven't learned.",
                 addon:CurrentExpansionPrefix()))
     elseif next(GoldsmithDB.recipes) == nil then
@@ -4965,7 +5001,10 @@ local function Filters(v)
     if ui.craftsGear == "hide" then
         table.insert(list, { label = "No gear", clear = Clear(function() ui.craftsGear = nil end) })
     end
-    if ui.craftsSkillUp and addon.isForever then
+    if ui.craftsCanLearn and addon.isForever and CraftsShow() == "unlearned" then
+        table.insert(list, { label = "Can learn", clear = Clear(function() ui.craftsCanLearn = nil end) })
+    end
+    if ui.craftsSkillUp and addon.isForever and CraftsShow() ~= "unlearned" then
         table.insert(list, { label = "Has skill up", clear = Clear(function() ui.craftsSkillUp = nil end) })
     end
     return list
