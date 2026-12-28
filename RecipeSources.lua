@@ -430,7 +430,7 @@ function addon:RecipeWhereToLearn(tooltip, recipe, seenInGame)
     end
     -- What unlocks it (user, 2026-12-27: the tier patterns)
     local extra = Data().extra and Data().extra[recipe.recipeID]
-    if extra and extra.need then tooltip:AddLine("    Needs: " .. extra.need, 1, 0.6, 0.2, true) end
+    if extra and extra.need and not (Data().needs and Data().needs[recipe.recipeID]) then tooltip:AddLine("    Needs: " .. extra.need, 1, 0.6, 0.2, true) end
     local trainer = list[1].kind == "trainer" and list[1]
     if trainer and trainer.more and trainer.more > 0 then
         tooltip:AddLine(string.format("    and %d more trainers", trainer.more), 0.6, 0.6, 0.6)
@@ -486,10 +486,177 @@ function addon:CanPinRecipe(recipe)
     return PinTarget(recipe) ~= nil
 end
 
-function addon:PinRecipe(recipe)
+function addon:PinRecipe(recipe, charKey)
     local s, place = PinTarget(recipe)
     if not s then return false end
+    -- Before the trip, not at the vendor
+    for _, e in ipairs(addon:LearnNeeds(recipe, charKey) or {}) do
+        if e.ok == false and not (e.info and not e.favor) then
+            addon:Notify("loss", "%s %s.", e.favor and "Not enough yet:" or "You can't learn it yet: needs", e.text)
+        elseif e.unsure then
+            addon:Notify("info", "Check first: needs %s.", (e.text:gsub("^More ", "more ")))
+        end
+    end
     return addon:SetVendorWaypoint({ mapID = place.mapID, x = place.x, y = place.y, zone = place.zone, name = s.name or s.npc[1] })
+end
+
+-- What else a recipe takes: reputation, a specialization, a quest,
+-- Merchant's Favor (user, 2026-12-27: "i can't tell if im going to a vendor
+-- to be disappointed that i don't have the rep"). GoldsmithRecipeData.needs
+-- = { [recipeID] = { rep = { factionID, level, ... } (either one), spec =
+-- spellID, quest = questID, favor, open (also a drop, a trainer or on the
+-- AH, so nothing locks it), unsure (more the game can't be asked) } }.
+--
+-- The game only says it for the character you're on, so each one's is saved
+-- (GoldsmithDB.characters[key].learnNeeds = { rep = { [factionID] = level },
+-- spec, quest = { [id] = true / false }, favor }).
+local REPS = { 59, 92, 93, 529, 576, 609, 2586, 2587, 2740, 2747, 2758, 2765, 2787 }
+local SPECS = { 9787, 9788, 10656, 10658, 10660, 17039, 17040, 17041, 20219, 20222 }
+local QUESTS = { 96344 }
+local FAVOR = 3402
+-- The trade companies: only your side's can be earned
+local COMPANY = { [2586] = "A", [2587] = "H" }
+
+local function Ask(fn, ...)
+    if not fn then return nil end
+    local ok, value = pcall(fn, ...)
+    if not ok or (issecretvalue and issecretvalue(value)) then return nil end
+    return value
+end
+
+local function ReadLearnNeeds()
+    local c = addon.isForever and GoldsmithDB and addon.charKey and GoldsmithDB.characters and GoldsmithDB.characters[addon.charKey]
+    if not c then return end
+    local saved = c.learnNeeds or { rep = {}, spec = {}, quest = {} }
+    if C_Reputation and C_Reputation.GetFactionDataByID then
+        for _, id in ipairs(REPS) do
+            local f = Ask(C_Reputation.GetFactionDataByID, id)
+            local level = type(f) == "table" and f.reaction
+            if level and not (issecretvalue and issecretvalue(level)) then saved.rep[id] = level
+            -- Not met yet: the game has nothing on it
+            elseif not saved.rep[id] then saved.rep[id] = 0 end
+        end
+    end
+    for _, id in ipairs(SPECS) do
+        local known = Ask(C_SpellBook and C_SpellBook.IsSpellKnown, id)
+        if not known then known = Ask(IsPlayerSpell, id) end
+        saved.spec[id] = known == true
+    end
+    for _, id in ipairs(QUESTS) do
+        saved.quest[id] = Ask(C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted, id) == true
+    end
+    local favor = Ask(C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo, FAVOR)
+    if type(favor) == "table" and type(favor.quantity) == "number" then saved.favor = favor.quantity end
+    c.learnNeeds = saved
+end
+
+do
+    local pending = false
+    local frame = CreateFrame("Frame")
+    for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "UPDATE_FACTION", "SKILL_LINES_CHANGED", "QUEST_TURNED_IN", "CURRENCY_DISPLAY_UPDATE" }) do
+        pcall(frame.RegisterEvent, frame, event)
+    end
+    frame:SetScript("OnEvent", function()
+        if pending or not addon.isForever then return end
+        pending = true
+        C_Timer.After(2, function()
+            pending = false
+            pcall(ReadLearnNeeds)
+        end)
+    end)
+end
+
+local function LevelName(level)
+    return _G["FACTION_STANDING_LABEL" .. level] or ({ [5] = "Friendly", [6] = "Honored", [7] = "Revered", [8] = "Exalted" })[level] or ("level " .. level)
+end
+
+-- What it takes for this character: { { text, short, ok = true / false / nil
+-- (not known yet), info = true (never locks it) } }, and whether something
+-- locks it: true, false, or nil when that isn't known
+function addon:LearnNeeds(recipe, charKey)
+    local n = recipe and recipe.recipeID and Data().needs and Data().needs[recipe.recipeID]
+    if not n then return nil, false end
+    local c = GoldsmithDB.characters[charKey or addon.charKey]
+    local saved = c and c.learnNeeds
+    local extra = Data().extra and Data().extra[recipe.recipeID]
+    local list = {}
+    if n.rep then
+        local names, met, best, short = {}, false, nil, nil
+        local side = c and c.faction and c.faction:sub(1, 1) or Side()
+        for i = 1, #n.rep, 2 do
+            local id, level = n.rep[i], n.rep[i + 1]
+            if not COMPANY[id] or COMPANY[id] == side then
+                local f = C_Reputation and Ask(C_Reputation.GetFactionDataByID, id)
+                table.insert(names, LevelName(level) .. " with " .. (type(f) == "table" and f.name or Data().factions[id] or "a faction"))
+                short = short or LevelName(level)
+                local have = saved and saved.rep[id]
+                if have and have >= level then met = true end
+                if have and have > 0 then best = math.max(best or 0, have) end
+            end
+        end
+        if #names > 0 then
+            local ok = nil
+            if saved then ok = met end
+            local text = table.concat(names, " or ")
+            if ok == false and best then text = text .. " (now " .. LevelName(best) .. ")" end
+            table.insert(list, { text = text, short = short, ok = ok, info = n.open })
+        end
+    end
+    if n.quest then
+        local done = nil
+        if saved then done = saved.quest[n.quest] == true end
+        table.insert(list, { text = "the quest " .. (Ask(C_QuestLog and C_QuestLog.GetTitleForQuestID, n.quest) or "Friendly Advice"),
+            short = "a quest", ok = done, info = n.open })
+    end
+    if n.unsure and extra then table.insert(list, { text = extra.need, short = "more rep", unsure = true }) end
+    if n.spec then
+        local name = Ask(C_Spell and C_Spell.GetSpellName, n.spec) or "a specialization"
+        local has = nil
+        if saved then has = saved.spec[n.spec] == true end
+        table.insert(list, { text = name, short = name, ok = has })
+    end
+    if n.favor then
+        local ok = nil
+        if saved and saved.favor then ok = saved.favor >= n.favor end
+        table.insert(list, { text = n.favor .. " Merchant's Favor" .. (saved and saved.favor and (" (you have " .. saved.favor .. ")") or ""),
+            ok = ok, info = true, favor = true })
+    end
+    local locked = false
+    for _, e in ipairs(list) do
+        if not e.info then
+            if e.ok == false then locked = true
+            elseif e.ok == nil and locked == false then locked = nil end
+        end
+    end
+    return list, locked
+end
+
+-- After "Needs 275" on the row, red: " Needs Honored". Only what's missing.
+function addon:LearnNeedsLabel(recipe, charKey)
+    for _, e in ipairs(addon:LearnNeeds(recipe, charKey) or {}) do
+        if e.ok == false and not e.info then return addon:Colorize("  Needs " .. e.short, "loss") end
+        if e.unsure then return addon:Colorize("  Needs " .. e.short, "warning") end
+    end
+    return ""
+end
+
+-- The hover's lines, green when met, red when not
+function addon:AddLearnNeedLines(tooltip, recipe, charKey)
+    local list = addon:LearnNeeds(recipe, charKey)
+    if not list or #list == 0 then return end
+    local open, unknown = false, false
+    for _, e in ipairs(list) do
+        local color = e.ok and "profit" or (e.ok == false and "loss") or (e.unsure and "warning") or "muted"
+        local r, g, b = addon:Color(color)
+        tooltip:AddLine((e.favor and "Costs " or "Needs ") .. e.text, r, g, b, true)
+        open = open or (e.info and not e.favor and e.ok ~= true)
+        unknown = unknown or (e.ok == nil and not e.unsure)
+    end
+    if open then tooltip:AddLine("Only at that vendor. You can also get it another way.", 0.6, 0.6, 0.6, true) end
+    if unknown then
+        local c = GoldsmithDB.characters[charKey or addon.charKey]
+        tooltip:AddLine("Log in on " .. (c and c.name or "that character") .. " once to check these.", 0.6, 0.6, 0.6, true)
+    end
 end
 
 -- A recipe item's hover (Plans: Heavy Mithril Helm): what crafting it pays

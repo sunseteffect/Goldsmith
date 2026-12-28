@@ -342,7 +342,7 @@ function addon:SkillNeededLabel(item)
     local text, needed, exact = addon:SkillNeeded(item)
     if not text then return "" end
     local color = SkillOf(item) < needed and "loss" or (exact and "profit" or "muted")
-    return addon:Colorize("  Needs " .. text, color)
+    return addon:Colorize("  Needs " .. text, color) .. addon:LearnNeedsLabel(item.recipe, item.charKey)
 end
 
 -- Not learned yet was 400 Tailoring rows, most out of reach (user,
@@ -385,7 +385,13 @@ end
 -- available when looking at not learned?")
 function addon:CanLearnNow(item)
     local _, needed, exact = addon:SkillNeeded(item)
-    return needed ~= nil and exact == true and SkillOf(item) >= needed
+    if not (needed ~= nil and exact == true and SkillOf(item) >= needed) then return false end
+    -- Nor without the reputation or specialization, when that's known
+    local list, locked = addon:LearnNeeds(item.recipe, item.charKey)
+    for _, e in ipairs(list or {}) do
+        if e.unsure then return false end
+    end
+    return locked ~= true
 end
 
 -- Skill-up arrow after a recipe's name (Forever), the profession window's
@@ -862,6 +868,7 @@ local function CraftTooltip(tooltip, item)
             tooltip:AddLine(" ")
             Note(tooltip, "The skill it needs isn't known yet.")
         end
+        addon:AddLearnNeedLines(tooltip, recipe, item.charKey)
         if recipe.source then
             tooltip:AddLine(" ")
             tooltip:AddLine(recipe.source, 1, 1, 1, true)
@@ -4553,7 +4560,7 @@ local function Create(parent)
     if view.canLearn then
         Explain(view.canLearn, function(tooltip)
             tooltip:AddLine("Can learn", 1, 1, 1)
-            Say(tooltip, "Only recipes the character has the skill for now. Some also need reputation or a quest: hover the recipe.")
+            Say(tooltip, "Only recipes the character has the skill, reputation and specialization for now.")
         end)
     end
     Explain(view.showIgnored, function(tooltip)
@@ -4587,7 +4594,7 @@ local function Create(parent)
                 return
             end
             if item.unlearned then
-                if button == "RightButton" and addon:PinRecipe(item.recipe) then return end
+                if button == "RightButton" and addon:PinRecipe(item.recipe, item.charKey) then return end
                 addon:OpenItem(item.recipe.outputName, item.itemID)
             elseif item.salvage then
                 -- Click for the mill planner; right-click to queue a
