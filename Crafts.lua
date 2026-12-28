@@ -490,11 +490,13 @@ local function FillCraftRow(row, item)
     local whoText
     local other = item.charKey ~= addon.charKey and CharName(item.charKey)
     if item.unlearned then
-        whoText = "to learn on " .. CharName(item.charKey)
+        -- Not with Only (you) ticked: the same on every row, and it cut off
+        -- a transmute's place (user, 2026-12-27)
+        if not GoldsmithDB.ui2.craftsOnlyMine then whoText = "to learn on " .. CharName(item.charKey) end
         -- Where, when a trainer or vendor you opened has it
         local where = addon:GetRecipeSources(item.recipe)[1]
         local place = where and (where.kind .. " in " .. where.zone) or addon:RecipeSourceShort(item.recipe)
-        if place then whoText = whoText .. " · " .. place end
+        if place then whoText = (whoText and (whoText .. " · ") or "") .. place end
     elseif item.twin then
         -- Made both ways: say which this is
         local how = info.description
@@ -5041,7 +5043,10 @@ local function Legend(v)
     elseif v.salvage.target then
         return { { "click", "an output: its page" }, { "hover", ": how it's worked out" } }
     elseif not v.focus and CraftsShow() == "unlearned" then
-        return { { "click", "a recipe: its item's page" }, { "hover", addon.isForever and ": skill it needs" or ": where to learn it" } }
+        if addon.isForever then
+            return { { "click", "a recipe: its item's page" }, { "right", ": pin where to learn it" }, { "hover", ": skill it needs" } }
+        end
+        return { { "click", "a recipe: its item's page" }, { "hover", ": where to learn it" } }
     end
     return {
         { "click", "a craft: plan it" },
