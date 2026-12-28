@@ -967,6 +967,11 @@ local HELP = {
         "How many days a crafted item can sit unsold before Goldsmith flags it: the Overview's Gold in stock, the Items tab's Held board and the Held column turn orange.",
         "Slow-selling gear might want 14 or more; fast consumables less.",
     },
+    export = {
+        "Export to a spreadsheet",
+        "Opens a box with every sale, purchase and deposit as text. Press Ctrl+C, then paste it into Excel or Google Sheets. All in one column in Excel? Select column A, then Data > Text to Columns > Delimited > Comma.",
+        "Date, type, item, quantity, gold, cost, profit, profession and character. Gold as a number: 1.5 is 1g 50s.",
+    },
     keepDays = {
         "Keep history for",
         "How long Goldsmith keeps your purchases, sales and AH deposits, and each day's gold. Older ones are deleted when you log in.",
@@ -1159,8 +1164,8 @@ local PAGES = {
       rows = { "keybind", "peekKey" } },
     { group = "Data" },
     { key = "history", label = "History",
-      intro = "How long Goldsmith keeps what it records.",
-      rows = { "keepDays" } },
+      intro = "How long Goldsmith keeps what it records, and a copy for a spreadsheet.",
+      rows = { "keepDays", "export" } },
     -- In the panel, not windows of their own (user, 2026-10-25). page:
     -- built by Help and Support below. hidden: not in the list; nav: the
     -- entry it's under.
@@ -1672,6 +1677,9 @@ function addon:CreateSettingsPanel(parent)
         end
     end)
     function rows.keepDays:Update() self.control:SetLabel(ButtonLabel(CHOICES.keepDays, addon:Setting("keepDays"))) end
+    rows.export = Row(content, "export", "Export to a spreadsheet", "Every sale, purchase and deposit, as text to copy.")
+    PlaceControl(rows.export, UI.Button(rows.export, "Export", CONTROL_WIDTH, 24, function() addon:ShowExport() end), "export")
+    function rows.export:Update() end
 
     -- Price source only matters with both price addons installed. Asked
     -- each time: TSM can finish loading after Goldsmith.
