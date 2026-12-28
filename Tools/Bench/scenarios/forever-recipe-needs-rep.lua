@@ -50,7 +50,12 @@ bench.Check("nothing else needed: can", addon:CanLearnNow(Item(7)))
 standing[2586], standing[2765], specs[10656], quests[96344] = 6, 5, true, true
 bench.Fire("UPDATE_FACTION")
 bench.Advance(5)
-bench.Check("rep earned: can, short of favor or not", addon:CanLearnNow(Item(1)))
+bench.Check("rep earned, short of favor: still can't", not addon:CanLearnNow(Item(1)))
+Has("favor on the row", addon:SkillNeededLabel(Item(1)), "Needs 120 Favor")
+favor = 120
+bench.Fire("CURRENCY_DISPLAY_UPDATE")
+bench.Advance(5)
+bench.Check("with the favor: can", addon:CanLearnNow(Item(1)))
 bench.Check("specialized: can", addon:CanLearnNow(Item(4)))
 bench.Check("rep and quest done: can", addon:CanLearnNow(Item(6)))
 bench.Check("can't be sure: not in Can learn", not addon:CanLearnNow(Item(5)))

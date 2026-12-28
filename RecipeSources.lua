@@ -491,7 +491,7 @@ function addon:PinRecipe(recipe, charKey)
     if not s then return false end
     -- Before the trip, not at the vendor
     for _, e in ipairs(addon:LearnNeeds(recipe, charKey) or {}) do
-        if e.ok == false and not (e.info and not e.favor) then
+        if e.ok == false and not e.info then
             addon:Notify("loss", "%s %s.", e.favor and "Not enough yet:" or "You can't learn it yet: needs", e.text)
         elseif e.unsure then
             addon:Notify("info", "Check first: needs %s.", (e.text:gsub("^More ", "more ")))
@@ -571,7 +571,9 @@ local function LevelName(level)
 end
 
 -- What it takes for this character: { { text, short, ok = true / false / nil
--- (not known yet), info = true (never locks it) } }, and whether something
+-- (not known yet), info = true (never locks it) } }. Merchant's Favor
+-- counts: Frenzy Potion, 45 of it with none, was in Can learn (user's
+-- screen, 2026-12-27), and whether something
 -- locks it: true, false, or nil when that isn't known
 function addon:LearnNeeds(recipe, charKey)
     local n = recipe and recipe.recipeID and Data().needs and Data().needs[recipe.recipeID]
@@ -619,7 +621,7 @@ function addon:LearnNeeds(recipe, charKey)
         local ok = nil
         if saved and saved.favor then ok = saved.favor >= n.favor end
         table.insert(list, { text = n.favor .. " Merchant's Favor" .. (saved and saved.favor and (" (you have " .. saved.favor .. ")") or ""),
-            ok = ok, info = true, favor = true })
+            short = n.favor .. " Favor", ok = ok, info = n.open, favor = true })
     end
     local locked = false
     for _, e in ipairs(list) do
@@ -649,7 +651,7 @@ function addon:AddLearnNeedLines(tooltip, recipe, charKey)
         local color = e.ok and "profit" or (e.ok == false and "loss") or (e.unsure and "warning") or "muted"
         local r, g, b = addon:Color(color)
         tooltip:AddLine((e.favor and "Costs " or "Needs ") .. e.text, r, g, b, true)
-        open = open or (e.info and not e.favor and e.ok ~= true)
+        open = open or (e.info and e.ok ~= true)
         unknown = unknown or (e.ok == nil and not e.unsure)
     end
     if open then tooltip:AddLine("Only at that vendor. You can also get it another way.", 0.6, 0.6, 0.6, true) end

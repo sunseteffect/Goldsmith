@@ -386,7 +386,7 @@ end
 function addon:CanLearnNow(item)
     local _, needed, exact = addon:SkillNeeded(item)
     if not (needed ~= nil and exact == true and SkillOf(item) >= needed) then return false end
-    -- Nor without the reputation or specialization, when that's known
+    -- Nor without the reputation, specialization or Favor, when that's known
     local list, locked = addon:LearnNeeds(item.recipe, item.charKey)
     for _, e in ipairs(list or {}) do
         if e.unsure then return false end
@@ -4560,7 +4560,7 @@ local function Create(parent)
     if view.canLearn then
         Explain(view.canLearn, function(tooltip)
             tooltip:AddLine("Can learn", 1, 1, 1)
-            Say(tooltip, "Only recipes the character has the skill, reputation and specialization for now.")
+            Say(tooltip, "Only recipes the character has the skill, reputation, specialization and Merchant's Favor for now.")
         end)
     end
     Explain(view.showIgnored, function(tooltip)
