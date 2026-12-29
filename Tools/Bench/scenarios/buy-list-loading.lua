@@ -50,15 +50,15 @@ bench.Has("says more is coming", bench.Screen(), "Still checking", true)
 bench.HasNot("no more loading", bench.Screen(), "Loading.", true)
 for i = 1, COUNT - 1 do slow[FIRST + i] = nil end
 bench.Advance(40)
-bench.Has("the rest listed on its own", bench.Screen(), "Bench Slow 7 x1", true)
+bench.Has("the rest listed on its own", bench.Screen(), "Bench Slow 7", true)
 bench.HasNot("all checked", bench.Screen(), "Still checking", true)
 bench.Has("one item, not items", bench.Screen(), "1 item, about", true)
 bench.Equal("one never answered for: asked twice, then left", asked[FIRST + COUNT], 2)
 -- Again: the old list makes way, and nothing is waited for
 addon:FindVendorFlips("pages")
-bench.HasNot("the old rows are gone", bench.Screen(), "Bench Slow 7 x1", true)
+bench.HasNot("the old rows are gone", bench.Screen(), "Bench Slow 7", true)
 bench.Advance(0.5)
-bench.Has("quick the second time", bench.Screen(), "Bench Slow 7 x1", true)
+bench.Has("quick the second time", bench.Screen(), "Bench Slow 7", true)
 bench.Equal("the slow one not asked for again", asked[FIRST + COUNT], 2)
 -- A new session: the game has forgotten them all, Goldsmith hasn't
 for i = 1, COUNT do slow[FIRST + i] = true end

@@ -4,7 +4,7 @@ local UI = addon.UI
 -- What you hold that's worth disenchanting (Forever), and a small panel
 -- with one button that goes through your bags (from the lab; user,
 -- 2026-11-26). Left-click disenchants the next item: a secure spell button
--- aimed at its bag slot. Right-click keeps it for yourself (Settings).
+-- aimed at its bag slot. Right-click: a menu to keep it for yourself.
 --
 -- Opens by itself when you place an Arcane Salvager, from Overview's Do
 -- this next, or with /gsm de. Hidden in combat: a secure button can't
@@ -43,7 +43,9 @@ end
 -- Greens and blues only: epics are often worn
 local function Disenchants(itemID, quality)
     if not itemID then return false end
-    quality = quality or select(3, C_Item.GetItemInfo(itemID))
+    -- As last seen when the game hasn't loaded it: mailed items were left
+    -- out, 21 counted of 45 (user's screen, 2026-12-29)
+    quality = quality or select(2, addon:SeenItem(itemID))
     return quality ~= nil and quality >= 2 and quality <= 3 and addon:ItemDisenchantOdds(itemID) ~= nil
 end
 
@@ -58,14 +60,15 @@ local function Worth(itemID, quality, bound)
 end
 
 -- { { bag, slot, itemID, link, icon, value } } best first, and their total
+-- On one who can't disenchant, not soulbound ones: they can't be mailed
 function addon:BagDisenchants()
-    local list, total = {}, 0
+    local list, total, can = {}, 0, KnowsDisenchant()
     for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS or 4 do
         for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
             local info = C_Container.GetContainerItemInfo(bag, slot)
-            local value = info and not info.isLocked and Worth(info.itemID, info.quality, info.isBound)
+            local value = info and not info.isLocked and (can or not info.isBound) and Worth(info.itemID, info.quality, info.isBound)
             if value then
-                table.insert(list, { bag = bag, slot = slot, itemID = info.itemID, link = info.hyperlink,
+                table.insert(list, { bag = bag, slot = slot, itemID = info.itemID, link = info.hyperlink, bound = info.isBound,
                     icon = info.iconFileID, value = value })
                 total = total + value
             end
@@ -84,7 +87,7 @@ end
 
 -- Bank bags by name, as Bank.lua finds them (Forever's numbers differ)
 local function ReadBank()
-    local found, slots, seen = {}, 0, {}
+    local found, slots, seen, bound = {}, 0, {}, {}
     local bags = { BANK_CONTAINER or -1 }
     for name, bag in pairs(Enum.BagIndex or {}) do
         if name:find("Bank") and not name:find("^Account") then table.insert(bags, bag) end
@@ -97,12 +100,13 @@ local function ReadBank()
                 -- Soulbound ones never sell on the AH: worth it more often
                 if Worth(info.itemID, info.quality, info.isBound) then
                     found[info.itemID] = (found[info.itemID] or 0) + (info.stackCount or 1)
+                    if info.isBound then bound[info.itemID] = (bound[info.itemID] or 0) + 1 end
                 end
             end
         end
         seen[bag] = true
     end
-    return found, slots
+    return found, slots, bound
 end
 
 local function ReadInbox()
@@ -118,32 +122,95 @@ local function ReadInbox()
     return mail
 end
 
+-- { { itemID, quantity, name, gear = true } } by name, from { [itemID] = n }
+local function GearList(counts)
+    local list = {}
+    for id, n in pairs(counts) do
+        table.insert(list, { itemID = id, quantity = n, name = addon:KnownItemName(id), gear = true })
+    end
+    table.sort(list, function(a, b) return a.name < b.name end)
+    return list
+end
+
+-- What to take out of this bank to disenchant, for the bank panel (Bank.lua),
+-- read as it is now; soulbound ones only for who disenchants. Second return:
+-- who does, when it's another character. (User, 2026-12-29: "can the bank
+-- withdraw widget withdraw the items for me? then ... the mail widget help me
+-- mail it to liliana?")
+function addon:DisenchantInBank()
+    local who = addon.isForever and addon:Disenchanter()
+    if not who then return {} end
+    local can = KnowsDisenchant()
+    if not can and (who == addon:CharKey() or addon:Setting("disenchantEverywhere") == false) then return {} end
+    local found, _, bound = ReadBank()
+    if not can then
+        for id, n in pairs(bound) do
+            found[id] = found[id] - n
+            if found[id] <= 0 then found[id] = nil end
+        end
+    end
+    return GearList(found), not can and who or nil
+end
+
+-- What to mail from these bags to who disenchants, for the mailbox panel
+-- (Shop.lua's MailJobs): their key and the items, or nil. Locked ones too:
+-- they're in the mail being filled in.
+function addon:DisenchantToMail()
+    local who = addon.isForever and not KnowsDisenchant() and addon:Disenchanter()
+    if not who or who == addon:CharKey() or addon:Setting("disenchantEverywhere") == false then return nil end
+    local counts = {}
+    for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS or 4 do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            if info and not info.isBound and Worth(info.itemID, info.quality, false) then
+                counts[info.itemID] = (counts[info.itemID] or 0) + (info.stackCount or 1)
+            end
+        end
+    end
+    if not next(counts) then return nil end
+    return who, GearList(counts)
+end
+
 local bankOpen, mailOpen = false, false
-local MAIL_ON_THE_WAY, MAIL_KEPT = 60 * 60, 30 * 86400
+local bankRead = false -- the bank's contents came in since it opened
+local inboxRead = false -- the mailbox's contents came in since it opened
+-- Between your own characters mail is there at once (user, 2026-12-29)
+local MAIL_ON_THE_WAY, MAIL_KEPT = 5 * 60, 30 * 86400
 local function Save()
     if not addon.isForever or not GoldsmithDB or not (bankOpen or mailOpen) then return end
     local rec = Held(addon:CharKey())
     if bankOpen then
-        local bank, slots = ReadBank()
-        -- An open bank that read nothing at all isn't loaded yet: keep the last
-        if slots > 0 or not rec.bankTime then rec.bank, rec.bankTime = bank, time() end
+        local bank, slots, bound = ReadBank()
+        -- An open bank that read nothing at all isn't loaded yet: keep the
+        -- last. Not once something was in it, or it had time to load: its last
+        -- rifle taken out still counted as in there (user, 2026-12-29)
+        if slots > 0 then bankRead = true end
+        if bankRead or not rec.bankTime then rec.bank, rec.bankTime, rec.bankBound = bank, time(), bound end
     end
-    if mailOpen then
-        rec.mail, rec.mailTime = ReadInbox(), time()
-        -- Sent since: in the mail now, or an hour on its way and given up
+    local inbox = mailOpen and ReadInbox()
+    -- Empty before its contents came in: keep the last
+    if inbox and (inboxRead or next(inbox)) then
+        local before = rec.mail or {}
+        rec.mail, rec.mailTime = inbox, time()
+        -- Sent since: as many as are new in the mail have arrived (one there
+        -- from before cleared four on their way, 2026-12-29); longer
+        -- than MAIL_ON_THE_WAY and not there, it never was
         for id, s in pairs(rec.sent or {}) do
-            if (rec.mail[id] or 0) > 0 or time() - (s.time or 0) > MAIL_ON_THE_WAY then rec.sent[id] = nil end
+            s.n = (s.n or 0) - math.max(0, (inbox[id] or 0) - (before[id] or 0))
+            if s.n <= 0 or time() - (s.time or 0) > MAIL_ON_THE_WAY then rec.sent[id] = nil end
         end
     end
 end
 -- Bags and mail change in bursts: once a second at most
 local savePending = false
+local BANK_LOADS, bankVisit = 3, 0 -- seconds an opened bank has to load
 local function SaveSoon()
     if savePending then return end
     savePending = true
     C_Timer.After(1, function()
         savePending = false
         Save()
+        RefreshPanel() -- what was just read, not only once it closes
     end)
 end
 
@@ -162,12 +229,29 @@ function addon:DisenchantMailed(key, items)
     end
 end
 
--- This character's bank and mail as last seen: { [itemID] = n } each
-local function Stored()
-    local rec = Held(addon:CharKey())
+-- What's in these bags to disenchant, for your other characters' buy list
+local bagsPending = false
+local function SaveBagsSoon()
+    if bagsPending then return end
+    bagsPending = true
+    C_Timer.After(2, function()
+        bagsPending = false
+        local bags = {}
+        for _, item in ipairs((addon:BagDisenchants())) do
+            if not item.bound then bags[item.itemID] = (bags[item.itemID] or 0) + 1 end -- can't be mailed
+        end
+        Held(addon:CharKey()).bags = bags
+    end)
+end
+
+-- A character's bank and mail as last seen: { [itemID] = n } each
+local function Stored(key)
+    local rec = Held(key or addon:CharKey())
     local bank, mail = {}, {}
+    local bound = not key and not KnowsDisenchant() and rec.bankBound or {}
     for id, n in pairs(rec.bank or {}) do
-        if not addon:IsKept(id) then bank[id] = n end
+        n = n - (bound[id] or 0)
+        if n > 0 and not addon:IsKept(id) then bank[id] = n end
     end
     local function Add(id, n)
         if (n or 0) > 0 and Worth(id, nil, false) then mail[id] = (mail[id] or 0) + n end
@@ -183,6 +267,28 @@ local function Count(list)
     local n = 0
     for _, count in pairs(list) do n = n + count end
     return n
+end
+
+-- What your other characters on this side could mail to disenchant, as last
+-- seen: { { key, bags, bank, mail } }, each { [itemID] = n }. Not soulbound.
+local function Others()
+    local out = {}
+    for key, rec in pairs(addon:DisenchantDB().held or {}) do
+        if key ~= addon:CharKey() and addon:SameSide(key) then
+            local o = { key = key, bags = {}, bank = {} }
+            for _, where in ipairs({ "bags", "bank" }) do
+                for id, n in pairs(rec[where] or {}) do
+                    if where == "bank" then n = n - (rec.bankBound and rec.bankBound[id] or 0) end
+                    if n > 0 and Worth(id, nil, false) then o[where][id] = n end
+                end
+            end
+            local _, mail = Stored(key)
+            o.mail = mail
+            if next(o.bags) or next(o.bank) or next(mail) then table.insert(out, o) end
+        end
+    end
+    table.sort(out, function(a, b) return a.key < b.key end)
+    return out
 end
 
 ---------------------------------------------------------------------------
@@ -203,44 +309,62 @@ local SALVAGER_MARGIN = 1.5
 -- Paid: your oldest buys and crafts of each not used up yet, the way the
 -- log will count them (Disenchant.lua PaidFor).
 -- bagItems: BagDisenchants' list, when it's at hand
-function addon:DisenchantPile(bagItems)
+-- everyone: what your other characters on this side hold too
+function addon:DisenchantPile(bagItems, everyone)
     local db, counts = addon:DisenchantDB(), {}
     local p = { count = 0, value = 0, inBags = 0, inBank = 0, inMail = 0, items = {}, paid = 0, costed = 0,
-        costedValue = 0, extra = 0 }
-    local function Add(id, n, where)
+        costedValue = 0, extra = 0, costedExtra = 0, squares = 0 }
+    local places = {} -- { [itemID] = { "Kaelith's bank", ... } }
+    local function Add(id, n, where, key)
         counts[id] = (counts[id] or 0) + n
+        if key then
+            places[id] = places[id] or {}
+            table.insert(places[id], (key:match("^([^%s-]+)") or key) .. "'s " .. where:sub(3):lower())
+        end
         p[where], p.count = p[where] + n, p.count + n
     end
     for _, item in ipairs(bagItems or (addon:BagDisenchants())) do Add(item.itemID, 1, "inBags") end
     local bank, mail = Stored()
     for id, n in pairs(bank) do Add(id, n, "inBank") end
     for id, n in pairs(mail) do Add(id, n, "inMail") end
+    for _, o in ipairs(everyone and Others() or {}) do
+        for id, n in pairs(o.bags) do Add(id, n, "inBags", o.key) end
+        for id, n in pairs(o.bank) do Add(id, n, "inBank", o.key) end
+        for id, n in pairs(o.mail) do Add(id, n, "inMail", o.key) end
+    end
     local since, materials = time() - COST_DAYS * 86400, {}
     local purchases = p.count > 0 and addon.ledger:index().purchasesByID or {}
     for id, n in pairs(counts) do
         local d = addon:DisenchantValue(id, nil, materials)
         local with, without = addon:DisenchantValue(id, true, materials), addon:DisenchantValue(id, false, materials)
         local each = d and d.value or 0
-        local e = { itemID = id, n = n, value = each * n, paid = 0, costed = 0 }
+        local e = { itemID = id, n = n, value = each * n, paid = 0, costed = 0, places = places[id] }
         local function Take(left, unit)
             local take = math.min(math.max(left, 0), n - e.costed)
             e.paid, e.costed = e.paid + take * unit, e.costed + take
         end
         for _, b in ipairs(purchases[id] or {}) do
-            if (b.timestamp or 0) >= since and (b.quantity or 0) > 0 then
+            if (b.timestamp or 0) >= since and (b.quantity or 0) > 0 and addon:EntrySameSide(b) then
                 Take(b.quantity - (db.used[b.id] or 0), b.totalCopper / b.quantity)
             end
         end
         for _, lot in ipairs(GoldsmithDB.craftLots and GoldsmithDB.craftLots[id] or {}) do
-            if lot.unitCost and (lot.qty or 0) > 0 and (lot.time or 0) >= since then
+            if lot.unitCost and (lot.qty or 0) > 0 and (lot.time or 0) >= since and (not lot.char or addon:SameSide(lot.char)) then
                 Take(lot.qty - (db.usedCrafts[(lot.char or "") .. ":" .. lot.time] or 0), lot.unitCost)
             end
         end
-        if e.costed > 0 then e.profit = each * e.costed - e.paid end
+        if e.costed > 0 then
+            e.profit = each * e.costed - e.paid
+            e.squares = e.costed * (d and d.swing or 0) ^ 2
+            p.squares = p.squares + e.squares
+        end
         table.insert(p.items, e)
         p.value, p.paid, p.costed = p.value + e.value, p.paid + e.paid, p.costed + e.costed
         p.costedValue = p.costedValue + each * e.costed
-        if with and without then p.extra = p.extra + (with.value - without.value) * n end
+        if with and without then
+            p.extra = p.extra + (with.value - without.value) * n
+            p.costedExtra = p.costedExtra + (with.value - without.value) * e.costed
+        end
     end
     table.sort(p.items, function(a, b) return (a.profit or math.huge) < (b.profit or math.huge) end)
 
@@ -257,21 +381,115 @@ function addon:DisenchantPile(bagItems)
 end
 
 -- Disenchanting it all, against what you paid; a Salvager's cost too when
--- values count one. Looted ones apart: they cost nothing.
+-- values count one. Not at one: it's placed and paid for, and the last 14
+-- greens read -77s, worth finishing at +73s (user, 2026-12-29). Looted ones
+-- apart: they cost nothing.
 local function PileProfit(p)
-    local salvager = addon:Setting("salvager") and p.count > 0 and p.salvagerCost or 0
-    return p.costedValue - p.paid - salvager, salvager
+    local salvager = addon:Setting("salvager") and not addon:AtSalvager() and p.count > 0 and p.salvagerCost or 0
+    -- Too few for one: what they make without it. A whole one off seven
+    -- greens read -85s (user's screen, 2026-12-29)
+    local without = salvager > 0 and p.extra < salvager
+    if without then salvager = p.costedExtra end
+    return p.costedValue - p.paid - salvager, salvager, without
+end
+
+-- How far luck goes for all of it, and the chance it loses money (user,
+-- 2026-12-29: 55 greens lost 13g where the panel only said +10g 73s; the
+-- odds were right and it was about 1 in 5 all along). Only what you paid
+-- for. Returns what it makes two times in three (from, to) and the chance, or
+-- nil. Up to EXACT of them every roll is counted out, past that a bell curve.
+local EXACT = 12
+local function CostedUnits(p)
+    local units = {}
+    for _, e in ipairs(p.items) do
+        for _ = 1, e.costed do table.insert(units, e.itemID) end
+    end
+    return units
+end
+local function PileRisk(p)
+    local swing = math.sqrt(p.squares or 0)
+    if p.costed == 0 or swing < 1 then return nil end
+    local profit, salvager, without = PileProfit(p)
+    if p.costed <= EXACT then
+        local counts = addon:Setting("salvager") == true and not without
+        local from, to, chance = addon:DisenchantSpread(CostedUnits(p), counts, p.paid + (counts and salvager or 0))
+        if from then return from, to, chance end
+    end
+    return profit - swing, profit + swing, addon:LossChance(profit, swing)
+end
+
+-- The pile you've bought so far, on every character, and what these would do
+-- to its risk (user, 2026-12-29: "i buy over a span of time ... add the qty to
+-- the risk stats"). Returns how many, the chance it loses now and with them;
+-- nil with none bought.
+function addon:DisenchantRiskWith(itemID, gain, swing, count, cost)
+    local p = addon:DisenchantPile(nil, true)
+    if p.costed == 0 or p.squares < 1 then return nil end
+    -- No Salvager's cost here: it's saved for the whole round, so only the
+    -- panel and the to-do take it off (user, 2026-12-29)
+    local profit = p.costedValue - p.paid
+    if cost and p.costed + count <= EXACT then
+        local units = CostedUnits(p)
+        local function Exact(paid)
+            return (select(3, addon:DisenchantSpread(units, addon:Setting("salvager") == true, paid)))
+        end
+        local before = Exact(p.paid)
+        for _ = 1, count do table.insert(units, itemID) end
+        local after = Exact(p.paid + cost)
+        if before and after then return p.costed, before, after, p.items end
+    end
+    return p.costed, addon:LossChance(profit, math.sqrt(p.squares)),
+        addon:LossChance(profit + gain, math.sqrt(p.squares + count * swing ^ 2)), p.items
+end
+
+local function ChanceText(chance)
+    if chance < 0.02 then return "rarely loses" end
+    if chance > 0.55 then return "mostly loses" end
+    return "loses " .. addon:LossChanceText(chance)
+end
+
+-- To the silver from 1s up, to the gold from 5g: it's a rough figure
+local function Rough(copper)
+    if math.abs(copper) >= 50000 then
+        copper = math.floor(copper / 10000 + 0.5) * 10000
+    elseif math.abs(copper) >= 100 then copper = math.floor(copper / 100 + 0.5) * 100 end
+    return Signed(copper)
+end
+
+local RISKIEST, RISKY_SHARE = 3, 0.1
+local function RiskLines(tooltip, p)
+    local from, to, chance = PileRisk(p)
+    if not from then return end
+    tooltip:AddLine("Luck", 1, 1, 1)
+    tooltip:AddLine(string.format("Two times in three it makes between %s and %s. %s.", Rough(from), Rough(to),
+        chance < 0.02 and "It rarely loses money" or string.format("About %d%% of the time it loses money", math.floor(chance * 100 + 0.5))),
+        0.8, 0.8, 0.8, true)
+    -- What to sell instead, while it's still in your bags
+    local list = {}
+    for _, e in ipairs(p.items) do
+        if (e.squares or 0) >= p.squares * RISKY_SHARE then table.insert(list, e) end
+    end
+    table.sort(list, function(a, b) return a.squares > b.squares end)
+    if #list == 0 then return end
+    tooltip:AddLine("Most of the risk, and what the AH may pay for one after its cut", 1, 0.82, 0, true)
+    for i = 1, math.min(#list, RISKIEST) do
+        local e = list[i]
+        local ah = addon:BestWayOut(e.itemID).ahAny
+        tooltip:AddDoubleLine("    " .. Name(e.itemID) .. (e.costed > 1 and " x" .. e.costed or ""), ah and "~" .. Money(ah) or "no price",
+            0.8, 0.8, 0.8, 1, 1, 1)
+    end
+    tooltip:AddLine("Sell those instead and the rest is steadier.", 0.6, 0.6, 0.6, true)
 end
 
 local function PileLines(tooltip, p)
-    local profit, salvager = PileProfit(p)
+    local profit, salvager, without = PileProfit(p)
     local looted = p.count - p.costed
     tooltip:AddLine("Disenchant profit", 1, 1, 1)
     tooltip:AddLine("Disenchanting all of it (bags, bank, mail), against what you paid.", 0.8, 0.8, 0.8, true)
     if p.costed > 0 then
         addon:ExplainDouble(tooltip, string.format("Bought or crafted (%d)", p.costed), Money(p.paid), 0.8, 0.8, 0.8, 1, 1, 1)
         addon:ExplainDouble(tooltip, "Their materials", "~" .. Money(p.costedValue), 0.8, 0.8, 0.8, 1, 1, 1)
-        if salvager > 0 then addon:ExplainDouble(tooltip, "One Arcane Salvager", "-" .. Money(salvager), 0.8, 0.8, 0.8, 1, 1, 1) end
+        if salvager > 0 then addon:ExplainDouble(tooltip, without and "Too few for an Arcane Salvager" or "One Arcane Salvager", "-" .. Money(salvager), 0.8, 0.8, 0.8, 1, 1, 1) end
         local r, g, b = addon:Color(addon:MoneyColor(profit))
         tooltip:AddDoubleLine("Profit", Signed(profit)
             .. (p.paid > 0 and string.format(" (%d%%)", math.floor(profit / p.paid * 100 + 0.5)) or ""), 1, 1, 1, r, g, b)
@@ -279,9 +497,11 @@ local function PileLines(tooltip, p)
     if looted > 0 then
         tooltip:AddDoubleLine(string.format("Looted (%d)", looted), "~" .. Money(p.value - p.costedValue), 0.8, 0.8, 0.8, 1, 1, 1)
     end
-    local listed = 0
+    local listed, more = 0, 0
     for _, e in ipairs(p.items) do
-        if e.profit and listed < 20 then
+        if e.profit and listed >= 20 then
+            more = more + 1
+        elseif e.profit then
             if listed == 0 then addon:Explain(tooltip, "Each, worst first", 1, 0.82, 0) end
             listed = listed + 1
             local r, g, b = addon:Color(addon:MoneyColor(e.profit))
@@ -289,6 +509,7 @@ local function PileLines(tooltip, p)
                 0.8, 0.8, 0.8, r, g, b)
         end
     end
+    if more > 0 then addon:Explain(tooltip, string.format("    and %d more, all better", more), 0.6, 0.6, 0.6) end
     addon:Explain(tooltip, "An average: each disenchant is a roll. Materials at today's prices, after the AH cut.")
 end
 
@@ -332,7 +553,7 @@ local function SalvagerCrossed()
     if p.worthSalvager then
         if db.salvagerSaid[key] then return end
         db.salvagerSaid[key] = true
-        addon:Notify("info", "%s to disenchant: enough for an Arcane Salvager (+%s, one costs %s). /gsm disenchant",
+        addon:Notify("info", "%s to disenchant: enough for an Arcane Salvager (+%s, one costs %s). /gsm de",
             Items(p.count), Money(p.extra), Money(p.salvagerCost))
     elseif p.count == 0 or p.extra < (p.salvagerCost or 0) then
         db.salvagerSaid[key] = nil
@@ -357,13 +578,15 @@ end
 
 local function Arm(item)
     Disarm()
-    if InCombatLockdown() or not item or not KnowsDisenchant() then return end
+    if InCombatLockdown() then return end
+    -- With nothing left too: right-click undoes a keep
     button:RegisterForClicks(GetCVarBool and GetCVarBool("ActionButtonUseKeyDown") and "AnyDown" or "AnyUp")
+    if not item or not KnowsDisenchant() then return end
     button:SetAttribute("spell", (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(DISENCHANT_SPELL)) or "Disenchant")
     button:SetAttribute("target-item", item.bag .. " " .. item.slot)
     button:SetAttribute("target-bag", item.bag)
     button:SetAttribute("target-slot", item.slot)
-    -- Left only: right-click keeps the item instead
+    -- Left only: right-click opens a menu
     button:SetAttribute("type1", "spell")
 end
 
@@ -385,14 +608,75 @@ local function InfoLine(tooltipLines)
     line.name:SetWordWrap(false)
     if tooltipLines then
         line:EnableMouse(true)
-        UI.SetTooltip(line, function(tooltip) if panel.pile then tooltipLines(tooltip, panel.pile) end end)
+        UI.SetTooltip(line, function(tooltip) if panel.pile then tooltipLines(tooltip, panel.pile) end end, UI.TooltipSide)
     end
     return line
 end
 
+-- The key set for it clicks the button while the panel is open, and only
+-- then (user, 2026-12-29: "can we offer the option to keybind disenchant").
+-- Closed, the same key opens the panel (Bindings.xml).
+local BINDING = "GOLDSMITH_DISENCHANT"
+-- Only on a change: binding one can fire UPDATE_BINDINGS, which calls this.
+local boundKeys = ""
+local function BindKeys()
+    if not panel or InCombatLockdown() or not ClearOverrideBindings then return false end
+    local keys = panel:IsShown() and { GetBindingKey(BINDING) } or {}
+    local want = table.concat(keys, " ")
+    if want == boundKeys then return false end
+    boundKeys = want
+    ClearOverrideBindings(panel)
+    for _, key in ipairs(keys) do
+        SetOverrideBindingClick(panel, true, key, "GoldsmithDisenchantButton", "LeftButton")
+    end
+    return true
+end
+
+-- Kept ones in your bags that would disenchant, and how many in all
+local function KeptHere()
+    local list, count = {}, 0
+    for _, kept in ipairs(addon:GetKeptItems()) do
+        local n = C_Item.GetItemCount(kept.itemID) or 0
+        if n > 0 and Disenchants(kept.itemID) then
+            table.insert(list, kept)
+            count = count + n
+        end
+    end
+    return list, count
+end
+
+-- In both right-click menus: back on the list
+local function AddPutBack(root)
+    for _, kept in ipairs((KeptHere())) do
+        root:CreateButton("Stop keeping " .. kept.name, function()
+            addon:SetKept(kept.itemID, kept.name, false)
+            RefreshPanel()
+        end)
+    end
+end
+
+-- Right-click on the item. A menu, not at once: a stray click kept things
+-- (user, 2026-12-29: "i accidentally click it sometimes and have to go
+-- figure out how to undo")
+local function ItemMenu(item)
+    if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
+    MenuUtil.CreateContextMenu(button, function(_, root)
+        root:CreateTitle("Goldsmith")
+        if item then
+            local name = Name(item.itemID)
+            root:CreateButton("Keep " .. name .. " for yourself", function()
+                addon:SetKept(item.itemID, name, true, "Keeping %s for yourself. To undo, right-click the Disenchant panel.")
+                RefreshPanel()
+            end)
+        end
+        AddPutBack(root)
+        root:CreateButton(addon:BindingKeyText(BINDING) and "Change its key" or "Set a key for it", function() addon:OpenKeybindings() end)
+    end)
+end
+
 local function CreatePanel()
     panel = CreateFrame("Frame", "GoldsmithDisenchant", UIParent, "BackdropTemplate")
-    panel:SetSize(300, 140)
+    panel:SetSize(330, 140) -- "Usually -1g 28s to +1g 18s" and its odds were cut off at 300
     PlacePanel()
     panel:SetFrameStrata("DIALOG")
     UI.Style(panel, "floating", "borderGold")
@@ -412,15 +696,20 @@ local function CreatePanel()
         if mouse ~= "RightButton" or not (MenuUtil and MenuUtil.CreateContextMenu) then return end
         MenuUtil.CreateContextMenu(panel, function(_, root)
             root:CreateTitle("Goldsmith")
-            root:CreateButton("Put it back", function()
+            root:CreateButton("Put the panel back", function()
                 GoldsmithDB.ui2.disenchantPanel = nil
                 if not InCombatLockdown() then PlacePanel() end
             end)
+            AddPutBack(root)
+            root:CreateButton(addon:BindingKeyText(BINDING) and "Change the disenchant key" or "Set a key to disenchant",
+                function() addon:OpenKeybindings() end)
         end)
     end)
+    panel:HookScript("OnShow", BindKeys)
+    panel:HookScript("OnHide", BindKeys)
     UI.SetTooltip(panel, function(tooltip)
         tooltip:AddLine("Goldsmith", 1, 1, 1)
-        tooltip:AddLine("Drag to move it. Right-click to put it back.", 0.6, 0.6, 0.6, true)
+        tooltip:AddLine("Drag to move it. Right-click for more.", 0.6, 0.6, 0.6, true)
     end)
     panel.title = UI.Text(panel, "label", "gold")
     panel.title:SetPoint("TOPLEFT", 10, panel.titleY)
@@ -446,15 +735,18 @@ local function CreatePanel()
     button.name:SetPoint("LEFT", button.icon, "RIGHT", 8, 0)
     button.name:SetPoint("RIGHT", button.value, "LEFT", -8, 0)
     button.name:SetWordWrap(false)
-    button:SetScript("OnEnter", function(self)
+    local function DrawHover(self)
         self:SetBackdropBorderColor(addon:Color("gold"))
         local item = panel.items and panel.items[1]
         if not item then return end
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetOwner(self, UI.TooltipSide(self))
         GameTooltip:SetBagItem(item.bag, item.slot)
-        GameTooltip:AddLine("Click: disenchant it. Right-click: keep it for yourself.", 1, 0.82, 0)
+        addon:ClickHint(GameTooltip, "Click to disenchant it")
+        addon:RightClickHint(GameTooltip, "Right-click to keep it for yourself, or undo that")
         GameTooltip:Show()
-    end)
+        UI.KeepHover(self, DrawHover)
+    end
+    button:SetScript("OnEnter", DrawHover)
     button:SetScript("OnLeave", function(self)
         self:SetBackdropBorderColor(addon:Color("borderStrong"))
         GameTooltip:Hide()
@@ -472,11 +764,7 @@ local function CreatePanel()
     end)
     button:SetScript("PostClick", function(_, mouse)
         local item = panel.items and panel.items[1]
-        if mouse == "RightButton" and item then
-            addon:SetKept(item.itemID, Name(item.itemID), true)
-            addon:Notify("info", "Keeping %s for yourself: not offered to disenchant (Settings > Kept for yourself).",
-                item.link or Name(item.itemID))
-        end
+        if mouse == "RightButton" then ItemMenu(item) end
         C_Timer.After(0.2, RefreshPanel)
     end)
 
@@ -490,10 +778,16 @@ local function CreatePanel()
         panel.lines[i] = line
     end
     panel.profit = InfoLine(PileLines)
+    panel.risk = InfoLine(RiskLines)
     panel.salvager = InfoLine(SalvagerLines)
     panel.footer = UI.Text(panel, "small", "muted")
     panel.footer:SetJustifyH("LEFT")
     panel.footer:SetWordWrap(true)
+    -- What clicks do, always there, as along the bottom of Goldsmith's window
+    -- (user, 2026-12-29)
+    panel.legend = UI.Text(panel, "small", "muted")
+    panel.legend:SetJustifyH("LEFT")
+    panel.legend:SetWordWrap(true)
     panel:Hide()
 end
 
@@ -506,8 +800,11 @@ RefreshPanel = function()
     Arm(first)
     button.icon:SetShown(first ~= nil)
     if first then button.icon:SetTexture(first.icon) end
-    button.name:SetText(not can and "This character can't disenchant"
-        or first and ((first.link and first.link:match("%[(.-)%]")) or Name(first.itemID)) or "Nothing left worth disenchanting")
+    -- Someone else does: that's what to do with them (user, 2026-12-29)
+    local who = not can and p.count > 0 and addon:Disenchanter()
+    if who == addon:CharKey() then who = nil end
+    button.name:SetText(who and "Mail these to " .. (who:match("^([^%s-]+)") or who) or not can and "This character can't disenchant"
+        or first and ((first.link and first.link:match("%[(.-)%]")) or Name(first.itemID)) or p.count > 0 and "None in your bags yet" or "Nothing left worth disenchanting")
     button.value:SetText(first and can and "~" .. Money(first.value) or "")
 
     local shown = 0
@@ -524,41 +821,76 @@ RefreshPanel = function()
     end
 
     local y = LIST_TOP + shown * 16 + (shown > 0 and 6 or 0)
-    local function Place(line, on, name, value, color)
+    local function Place(line, on, name, value, color, nameColor)
         line:SetShown(on)
         if not on then return end
         line:ClearAllPoints()
         line:SetPoint("TOPLEFT", 14, -y)
         line:SetPoint("RIGHT", -14, 0)
-        line.name:SetText(name)
+        line.name:SetText(nameColor and addon:Colorize(name, nameColor) or name)
         line.value:SetText(value)
         line.value:SetTextColor(addon:Color(color))
         y = y + 16
     end
     local profit = PileProfit(p)
-    Place(panel.profit, p.count > 0, "Disenchant profit", p.costed > 0 and Signed(profit) or "~" .. Money(p.value),
+    -- Looted ones aren't in it: say so (user, 2026-12-29: "is it for the
+    -- whole batch?")
+    Place(panel.profit, p.count > 0, p.costed > 0 and p.costed < p.count
+        and string.format("Disenchant profit, %d of %d", p.costed, p.count) or "Disenchant profit", p.costed > 0 and Signed(profit) or "~" .. Money(p.value),
         p.costed > 0 and addon:MoneyColor(profit) or "gold")
+    local from, to, chance = PileRisk(p)
+    Place(panel.risk, from ~= nil, from and string.format("Usually %s to %s", Rough(from), Rough(to)) or "",
+        from and ChanceText(chance) or "", chance and chance >= 0.15 and "warning" or "muted", "muted")
     local at = addon:AtSalvager()
-    Place(panel.salvager, not at and p.worthSalvager, "Place an Arcane Salvager first",
-        p.worthSalvager and Signed(p.extra - p.salvagerCost) or "", "profit")
+    -- Stands out: without one the pile can lose money (user, 2026-12-29)
+    Place(panel.salvager, can and not at and p.worthSalvager, "Place an Arcane Salvager first",
+        p.worthSalvager and Signed(p.extra - p.salvagerCost) or "", "profit", "warning")
 
     local notes = {}
     local where = {}
     if p.inBank > 0 then table.insert(where, p.inBank .. " in your bank") end
     if p.inMail > 0 then table.insert(where, p.inMail .. " in your mail") end
     if #where > 0 then table.insert(notes, "Take these out first: " .. table.concat(where, ", ") .. ".") end
-    if #items > 1 then table.insert(notes, string.format("In your bags: %s, ~%s", Items(#items), Money(total))) end
+    -- Before a round, while they can still be mailed over (user, 2026-12-29:
+    -- "i never was told that i had items on kaelith yet to DE")
+    for _, o in ipairs(can and Others() or {}) do
+        local has = {}
+        for _, w in ipairs({ "bags", "bank", "mail" }) do
+            if next(o[w]) then table.insert(has, Count(o[w]) .. " in " .. w) end
+        end
+        table.insert(notes, addon:Colorize(string.format("%s has more: %s.", o.key:match("^([^%s-]+)") or o.key, table.concat(has, ", ")), "warning"))
+    end
+    if #items > (can and 1 or 0) then table.insert(notes, string.format("In your bags: %s, ~%s", Items(#items), Money(total))) end
     if at then
         table.insert(notes, addon:Setting("salvager") and addon:Colorize("Arcane Salvager: on.", "profit")
             or "Arcane Salvager: on, but values don't count it (Settings).")
-    elseif addon:Setting("salvager") and p.count > 0 and not p.worthSalvager then
+    elseif can and addon:Setting("salvager") and p.count > 0 and not p.worthSalvager then
         table.insert(notes, addon:Colorize("Values count an Arcane Salvager: you're not at one.", "warning"))
+    end
+    -- Kept ones just left the list (user, 2026-12-29: "how do i put it back")
+    local _, kept = KeptHere()
+    if kept > 0 then
+        table.insert(notes, string.format("%d kept for yourself.", kept))
     end
     panel.footer:ClearAllPoints()
     panel.footer:SetPoint("TOPLEFT", 14, -y - 4)
     panel.footer:SetPoint("RIGHT", -14, 0)
     panel.footer:SetText(table.concat(notes, "\n"))
-    panel:SetHeight(y + 4 + (#notes > 0 and panel.footer:GetStringHeight() or 0) + 12)
+    y = y + 4 + (#notes > 0 and panel.footer:GetStringHeight() + 6 or 0)
+    local clicks = {}
+    if first and can then table.insert(clicks, { "click", (addon:BindingKeyText(BINDING) and "or " .. addon:BindingKeyText(BINDING) or "") .. ": disenchant" }) end
+    if first or kept > 0 then
+        table.insert(clicks, { "right", not first and ": undo" or kept > 0 and ": keep or undo" or ": keep" })
+    end
+    panel.legend:ClearAllPoints()
+    panel.legend:SetPoint("TOPLEFT", 14, -y)
+    panel.legend:SetPoint("RIGHT", -14, 0)
+    panel.legend:SetText(addon:ClickLegendText(clicks))
+    panel:SetHeight(y + (#clicks > 0 and panel.legend:GetStringHeight() or 0) + 12)
+    -- The hover follows to the next item
+    if GameTooltip:IsOwned(button) then
+        if first then button:GetScript("OnEnter")(button) else GameTooltip:Hide() end
+    end
 end
 
 function addon:OpenDisenchant()
@@ -569,6 +901,7 @@ function addon:OpenDisenchant()
     end
     if not panel then CreatePanel() end
     panel:Show()
+    BindKeys() -- a new frame is shown already, so no OnShow
     RefreshPanel()
 end
 
@@ -589,7 +922,7 @@ local hadSalvager, opened = false, false
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "PLAYER_LOGIN", "BAG_UPDATE_DELAYED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "UI_ERROR_MESSAGE", "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED", "MAIL_SHOW", "MAIL_CLOSED",
-    "MAIL_INBOX_UPDATE" }) do
+    "MAIL_INBOX_UPDATE", "UPDATE_BINDINGS" }) do
     pcall(events.RegisterEvent, events, event) -- one this game doesn't know would error
 end
 events:RegisterUnitEvent("UNIT_AURA", "player")
@@ -600,26 +933,39 @@ events:SetScript("OnEvent", function(_, event, _, a2, spellID)
         hadSalvager = addon:AtSalvager()
     elseif event == "BAG_UPDATE_DELAYED" or event == "PLAYERBANKSLOTS_CHANGED" then
         if bankOpen then SaveSoon() end
+        SaveBagsSoon()
         CheckSalvager()
         RefreshPanel()
     elseif event == "BANKFRAME_OPENED" then
-        bankOpen = true
+        bankOpen, bankRead = true, false
         SaveSoon()
+        bankVisit = bankVisit + 1
+        local visit = bankVisit
+        C_Timer.After(BANK_LOADS, function()
+            if not bankOpen or visit ~= bankVisit then return end
+            bankRead = true
+            SaveSoon()
+        end)
     elseif event == "BANKFRAME_CLOSED" then
         -- A change in the last second isn't saved yet: now, while it reads
         if savePending then Save() end
         bankOpen = false
         RefreshPanel()
     elseif event == "MAIL_SHOW" then
-        mailOpen = true
+        mailOpen, inboxRead = true, false
         SaveSoon()
     elseif event == "MAIL_INBOX_UPDATE" then
-        if mailOpen then SaveSoon() end
+        if mailOpen then
+            inboxRead = true
+            SaveSoon()
+        end
         CheckSalvager()
     elseif event == "MAIL_CLOSED" then
         if savePending then Save() end
         mailOpen = false
         RefreshPanel()
+    elseif event == "UPDATE_BINDINGS" then
+        if BindKeys() then RefreshPanel() end
     elseif event == "PLAYER_REGEN_DISABLED" then
         -- Still allowed here, just before combat locks the button
         if panel and panel:IsShown() then

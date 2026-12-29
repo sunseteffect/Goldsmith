@@ -465,6 +465,26 @@ local function RegionalInsight(itemID, ownDays)
     return { now = now, usual = usual, diff = (now - usual) / usual, regional = true }, ownDays
 end
 
+-- The usual price your own scans say, for any item they saw: the one the
+-- hover's "Today vs usual" shows, or nil with too few days (flips; user,
+-- 2026-12-29)
+function addon:ScanUsualPrice(itemID)
+    local days = addon:GetDayPrices(itemID)
+    if not days then return nil end
+    local today = date("%Y-%m-%d")
+    local shortFrom = date("%Y-%m-%d", time() - SHORT_DAYS * 86400)
+    local longFrom = date("%Y-%m-%d", time() - LONG_DAYS * 86400)
+    local short, long = {}, {}
+    for day, price in pairs(days) do
+        if day ~= today and day >= longFrom then
+            table.insert(long, price)
+            if day >= shortFrom then table.insert(short, price) end
+        end
+    end
+    if #long < INSIGHT_MIN_DAYS then return nil end
+    return Median(#short >= SHORT_MIN and short or long)
+end
+
 function addon:GetPriceInsight(itemID)
     local days = addon:GetDayPrices(itemID)
     if not days then return RegionalInsight(itemID, 0) end

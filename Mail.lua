@@ -15,7 +15,7 @@ local UI = addon.UI
 local PANEL_WIDTH = 280
 local JOBS = 4
 local LINE_HEIGHT = 16
-local SUBJECT = "Goldsmith: for your queue"
+local SUBJECT, GEAR_SUBJECT = "Goldsmith: for your queue", "Goldsmith: to disenchant"
 local BAGS = NUM_TOTAL_EQUIPPED_BAG_SLOTS or 5   -- backpack, bags and the reagent bag
 
 local panel
@@ -219,11 +219,14 @@ local function Fill(job)
         return
     end
     SendMailNameEditBox:SetText(job.name)
-    SendMailSubjectEditBox:SetText(SUBJECT)
+    local gearOnly = true
+    for _, it in ipairs(job.items) do gearOnly = gearOnly and it.gear end
+    SendMailSubjectEditBox:SetText(gearOnly and GEAR_SUBJECT or SUBJECT)
     local used, splits, short = {}, {}, {}
     for _, it in ipairs(job.items) do
         local attached = Attach(it.itemID, it.quantity, it.name, used, splits)
-        if attached < it.quantity then
+        -- Greens past what one mail holds stay listed for the next
+        if attached < it.quantity and not it.gear then
             table.insert(short, string.format("%d %s (not in your bags, or the mail is full)", it.quantity - attached, it.name))
         end
     end
@@ -258,7 +261,12 @@ end
 
 local function JobText(job)
     local parts = {}
-    for _, it in ipairs(job.items) do table.insert(parts, ItemText(it.itemID, it.quantity, it.name)) end
+    -- Greens by how many: 45 names filled the screen. The hover has them.
+    local gear = 0
+    for _, it in ipairs(job.items) do
+        if it.gear then gear = gear + it.quantity else table.insert(parts, ItemText(it.itemID, it.quantity, it.name)) end
+    end
+    if gear > 0 then table.insert(parts, gear .. " to disenchant") end
     return table.concat(parts, ", ")
 end
 
@@ -336,7 +344,7 @@ local function CreatePanel()
                 addon:Explain(tooltip, "First click fills in the mail and shows what's in it; check it, then click again to send it.",
                     0.6, 0.6, 0.6, true)
             end
-        end, "ANCHOR_RIGHT")
+        end, UI.TooltipSide)
         row.attached = UI.Text(panel, "small", "gold")
         row.attached:SetJustifyH("LEFT")
         row.attached:SetWordWrap(true)

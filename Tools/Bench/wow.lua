@@ -303,7 +303,7 @@ function methods:GetItem() return nil end
 function methods:GetSpell() return nil end
 function methods:NumLines() return 0 end
 function methods:GetOwner() return self._owner end
-function methods:SetOwner(o) self._owner = o end
+function methods:SetOwner(o, a) self._owner, self._anchor = o, a end
 function methods:IsOwned(o) return self._owner == o end
 
 -- What an unknown method gives back, by its name: setters nothing,
@@ -448,7 +448,14 @@ GetMouseFocus = function() return nil end
 GetMouseFoci = function() return {} end
 GetScreenWidth = function() return 1920 end
 GetScreenHeight = function() return 1080 end
-GetBindingKey = function() return nil end
+-- world.keys = { [binding] = key }; world.overrides = { [key] = button name }
+GetBindingKey = function(name) return world.keys and world.keys[name] end
+-- Each says UPDATE_BINDINGS at once, the worst case for a loop
+ClearOverrideBindings = function() world.overrides = {} _G.BenchFire("UPDATE_BINDINGS") end
+SetOverrideBindingClick = function(_, _, key, name, mouse)
+    world.overrides[key] = name .. ":" .. mouse
+    _G.BenchFire("UPDATE_BINDINGS")
+end
 GetBindingText = function(k) return k end
 GetLocale = function() return "enUS" end
 GetCurrentRegion = function() return 1 end
@@ -903,6 +910,11 @@ ClickSendMailItemButton = function(i, clear)
 end
 SendMail = function(to, subject, body)
     Record("SendMail", to, subject)
+    -- world.sendAnswer: "fail", the game turns it down; "none", never answers
+    if world.sendAnswer then
+        if world.sendAnswer == "fail" then C_Timer.After(0.5, function() _G.BenchFire("MAIL_FAILED") end) end
+        return
+    end
     local sent = world.sendItems
     world.sentMail = world.sentMail or {}
     table.insert(world.sentMail, { to = to, subject = subject, items = sent })

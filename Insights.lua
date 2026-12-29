@@ -73,6 +73,7 @@ local function SoldAtProfit(recipe, row)
 end
 
 local WhyNotBase
+local EXIT_BATCH = 20 -- crafts to disenchant or vendor, when nothing else limits them
 
 -- How many to make in one batch of an item: SuggestedQuantity on the
 -- region's sales, at most SLOW_MAX_BATCH of a slow seller, and no more
@@ -80,6 +81,14 @@ local WhyNotBase
 -- Arcanite Bars on a transmute (user, Forever, 2026-12-18). Returns make
 -- and why.
 function addon:SuggestedBatch(recipe, itemID, charKey)
+    -- To disenchant: its dust sells, not the gear, so no waiting on buyers
+    local exit = addon.CraftExit and addon:CraftExit(itemID)
+    if exit then
+        local make, why = EXIT_BATCH, exit.kind == "vendor" and "a vendor buys them all" or "a batch to disenchant at once"
+        local most, cooldown = addon:CooldownBatch(recipe, charKey)
+        if most and make > most then make, why = most, why .. string.format(", at most %d: %s", most, cooldown) end
+        return make, why
+    end
     local demand, source = addon:GetDemand(itemID, recipe.outputName)
     local make, makeReason = addon:SuggestedQuantity(recipe.outputName,
         source == "TSM region" and demand or nil, addon:IsGear(itemID))
@@ -153,6 +162,12 @@ WhyNotBase = function(recipe, row, shownExpansions)
     if addon:CanAuction(itemID) == false and addon:GetBoxValue(itemID) then return nil end
     -- Its gold tier, not opened yet: "No sales data" read wrong (2026-10-27)
     if addon:IsBox(itemID, recipe.outputItemID) then return "No worth yet: open one and Goldsmith notes what's inside." end
+    -- Made to disenchant or for a vendor: whether the gear sells on the AH
+    -- doesn't matter. It did, so leveling greens worth it were never
+    -- suggested (user, 2026-12-29: "i hadn't caught it until i crafted the
+    -- item"). Its value counts a Salvager when you use them; the cost of one
+    -- is the whole round's, taken off in the disenchant panel only.
+    if row.exit or addon.CraftExit and addon:CraftExit(itemID) then return nil end
     -- Without TSM, Goldsmith Data's sell level decides (TSM comes first
     -- when it's installed). Gear isn't in it (realm by realm), so it goes on
     -- to the rules below.

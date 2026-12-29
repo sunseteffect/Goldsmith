@@ -41,6 +41,21 @@ addon.ALT_CRAFT_MARGIN = ALT_CRAFT_MARGIN
 local function AltCraftMin() return addon.isForever and 10000 or 250000 end -- 1g on Forever, 25g on retail
 local SalvageCasts -- below, sized for an unlucky run
 
+-- The margin with your setting (craftSave: a percent or "never"), at least
+-- `margin`. math.huge for never: nothing with a price loses to making it.
+local function NeverMake() return addon:Setting("craftSave") == "never" end
+local function MakeMargin(margin)
+    if NeverMake() then return math.huge end
+    return math.max(margin, (tonumber(addon:Setting("craftSave")) or 0) / 100)
+end
+function addon:NeverMakesMaterials() return NeverMake() end
+
+-- Why a cheaper way to make a material isn't the plan's pick
+function addon:SavesTooLittleText()
+    if NeverMake() then return "set to always buy" end
+    return string.format("saves under %d%%", MakeMargin(CRAFT_MARGIN) * 100 + 0.5)
+end
+
 -- A character's key from their saved table (WithCharacter passes the table)
 local keyOf = setmetatable({}, { __mode = "k" })
 local function KeyOf(c)
@@ -510,18 +525,28 @@ GetOptions = function(itemID, name, depth, memo, visiting)
         end
     end
     local cheapestUnit
+    -- Set to never make materials: only what has no price is made, even
+    -- with its materials in your bags
+    local buyOnly = NeverMake() and (options.vendor or options.buy or options.neutral) ~= nil
+    -- With no price to buy at, making it needs no margin over buying
+    local never = NeverMake()
+    local craftMargin = never and CRAFT_MARGIN or MakeMargin(CRAFT_MARGIN)
+    local altMargin = never and ALT_CRAFT_MARGIN or MakeMargin(ALT_CRAFT_MARGIN)
+    local salvageMargin = never and SALVAGE_MARGIN or MakeMargin(SALVAGE_MARGIN)
+    if buyOnly then craftHeld, millHeld, options.craftHeld, options.millHeld = nil, nil, nil, nil end
     -- Vendor first, so it wins a tie with the AH
     -- Your own AH before the neutral one, so it wins a tie (no trip)
     for _, key in ipairs({ "vendor", "buy", "neutral", "craft", "mill" }) do
         local option = options[key]
         -- Salvaging on another character: only when you pick it
         if key == "mill" and option and option.elsewhere ~= nil then option = nil end
-        local unit = option and (key == "mill" and option.unit * (1 + SALVAGE_MARGIN) or option.compareUnit or option.unit)
+        local unit = option and (key == "mill" and option.unit * (1 + salvageMargin) or option.compareUnit or option.unit)
         if unit and key == "craft" then
             option.maker = option.recipe and MakerElsewhere(option.recipe.recipeID, option.crafterKey) or nil
             unit = craftHeld and not option.maker and unit * (1 - HELD_CRAFT_PREFERENCE)
-                or unit * (1 + (option.maker and ALT_CRAFT_MARGIN or CRAFT_MARGIN))
+                or unit * (1 + (option.maker and altMargin or craftMargin))
         end
+        if buyOnly and (key == "craft" or key == "mill") then option, unit = nil, nil end
         -- The best way that isn't salvaging, for BuildNode's held share
         if option and key ~= "mill" and (not options.otherUnit or unit < options.otherUnit) then
             options.other, options.otherUnit = option, unit
@@ -613,7 +638,7 @@ function addon:CraftUnitCost(itemID, name)
         cached = craft and not concentrated and craft.unit or false
         store[itemID] = cached
     end
-    return cached or nil, CRAFT_MARGIN
+    return cached or nil, MakeMargin(CRAFT_MARGIN)
 end
 
 -- Salvaging for an item (milling, prospecting, butchering) at today's
@@ -644,7 +669,7 @@ function addon:SalvageUnitCost(itemID, name)
         cached = mill and mill.unit and not mill.noPrice and mill.elsewhere == nil and mill.unit or false
         store.salvage[itemID] = cached
     end
-    if cached then return cached, SALVAGE_MARGIN end
+    if cached then return cached, MakeMargin(SALVAGE_MARGIN) end
 end
 
 -- The cheapest way to make an item yourself: crafting it, priced by the
@@ -702,7 +727,7 @@ function addon:CraftPlanUnit(itemID, name)
 end
 
 function addon:MakeUnitCost(itemID, name)
-    if addon.craftUnitBusy or not itemID then return nil end
+    if addon.craftUnitBusy or not itemID or NeverMake() then return nil end
     local store = KeyedStore(makeUnitCache)
     local cached = store[itemID]
     if cached == nil then

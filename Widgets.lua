@@ -749,10 +749,23 @@ local function MenuOpen()
     return ok and menu ~= nil
 end
 
+-- Which side a panel's hover opens on: the right, or the left when there's no
+-- room there, as the game then pushes it back over the panel (user, 2026-12-29:
+-- the Disenchant button under its own hover, the panel far right)
+local HOVER_ROOM = 400
+function UI.TooltipSide(frame)
+    local left, right = frame:GetLeft(), frame:GetRight()
+    if not (left and right) then return "ANCHOR_RIGHT" end
+    local scale = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    local room = UIParent:GetWidth() - right * scale
+    return room < HOVER_ROOM and left * scale > room and "ANCHOR_LEFT" or "ANCHOR_RIGHT"
+end
+
+-- anchor: the game's name for one, or UI.TooltipSide
 function UI.SetTooltip(frame, fill, anchor)
     local function Draw(self)
         if MenuOpen() then return end
-        GameTooltip:SetOwner(self, anchor or "ANCHOR_RIGHT")
+        GameTooltip:SetOwner(self, type(anchor) == "function" and anchor(self) or anchor or "ANCHOR_RIGHT")
         UI.BeginTooltip(self, function() Draw(self) end)
         fill(GameTooltip, self)
         UI.EndTooltip(GameTooltip)
@@ -765,6 +778,29 @@ function UI.SetTooltip(frame, fill, anchor)
     end
     frame:HookScript("OnEnter", Draw)
     frame:HookScript("OnLeave", GameTooltip_Hide)
+end
+
+-- An item's own tooltip with lines added under it: the game builds such a
+-- tooltip again when the item's details arrive late, and on Ctrl or Shift
+-- (Pricing.lua), which dropped the added lines (user, 2026-12-29: the buy
+-- list's hover without its cost and risk). Call it last in OnEnter; draw()
+-- then runs again after each rebuild, while the mouse is on the frame.
+local kept, keptDraw, keptLost
+local keepWatch = CreateFrame("Frame")
+keepWatch:Hide()
+GameTooltip:HookScript("OnTooltipCleared", function() keptLost = true end)
+keepWatch:SetScript("OnUpdate", function(self)
+    if not kept:IsVisible() or not kept:IsMouseOver() then
+        kept, keptDraw = nil, nil
+        self:Hide()
+    elseif keptLost and GameTooltip:IsShown() and GameTooltip:GetOwner() == kept then
+        keptLost = false
+        keptDraw(kept)
+    end
+end)
+function UI.KeepHover(frame, draw)
+    kept, keptDraw, keptLost = frame, draw, false
+    keepWatch:Show()
 end
 
 -- Puts a panel on the draw layer (strata) above its window's, so the

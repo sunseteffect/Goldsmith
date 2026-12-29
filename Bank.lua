@@ -13,6 +13,7 @@ local UI = addon.UI
 
 local PANEL_WIDTH = 240
 local LINE_HEIGHT = 15
+local GEAR_LINES = 10
 local BAGS = NUM_TOTAL_EQUIPPED_BAG_SLOTS or 5   -- backpack, bags and the reagent bag
 -- Between moves, so the slots taken from and put into have unlocked
 local MOVE_GAP = 0.3
@@ -58,7 +59,7 @@ local function Moves(list)
             for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
                 if left <= 0 then break end
                 local info = C_Container.GetContainerItemInfo(bag, slot)
-                if info and info.itemID == need.itemID and not info.isLocked then
+                if info and info.itemID == need.itemID and not info.isLocked and not (need.unbound and info.isBound) then
                     local stack = info.stackCount or 1
                     local take = math.min(stack, left)
                     table.insert(moves, { bag = bag, slot = slot, take = take, whole = take >= stack,
@@ -157,7 +158,7 @@ local function CreatePanel()
     end)
     UI.SetTooltip(panel, function(tooltip)
         tooltip:AddLine("Goldsmith", 1, 1, 1)
-        tooltip:AddLine("What your queue needs from the bank. Drag to move it. Right-click to put it back.",
+        tooltip:AddLine("What your queue needs from the bank, and gear to disenchant. Drag to move it. Right-click to put it back.",
             0.6, 0.6, 0.6, true)
     end)
 
@@ -177,7 +178,21 @@ local function CreatePanel()
         tooltip:AddLine("Take all", 1, 1, 1)
         tooltip:AddLine("Moves these into your bags: just what the queue needs, splitting stacks.",
             0.6, 0.6, 0.6, true)
-    end, "ANCHOR_RIGHT")
+    end, UI.TooltipSide)
+    -- Greens to disenchant: their own button, as they're not for the queue
+    panel.gear = UI.Text(panel, "small", "text")
+    panel.gear:SetJustifyH("LEFT")
+    panel.gear:SetWordWrap(true)
+    panel.gear:SetWidth(PANEL_WIDTH - 20)
+    panel.gearButton = UI.Button(panel, "", PANEL_WIDTH - 20, 26, function()
+        if panel.gearItems and #panel.gearItems > 0 then TakeAll(panel.gearItems) end
+    end)
+    UI.SetTooltip(panel.gearButton, function(tooltip)
+        tooltip:AddLine("Take out to disenchant", 1, 1, 1)
+        tooltip:AddLine(panel.gearFor and "Then mail them to " .. panel.gearFor .. ": Goldsmith's panel at the mailbox does it."
+            or "Moves these into your bags.", 0.8, 0.8, 0.8, true)
+        addon:Explain(tooltip, "To leave one here: take it out, then right-click it in /gsm de.", 0.6, 0.6, 0.6, true)
+    end, UI.TooltipSide)
 end
 
 Update = function()
@@ -188,21 +203,30 @@ Update = function()
     end
     local items = addon:QueueFromBank(addon:BuildQueue(addon.charKey))
     panel.items = items
-    if #items == 0 and not hadItems then
+    local gear, who = addon:DisenchantInBank()
+    -- One the queue needs is the queue's
+    for i = #gear, 1, -1 do
+        gear[i].unbound = who ~= nil
+        for _, it in ipairs(items) do
+            if gear[i] and it.itemID == gear[i].itemID then table.remove(gear, i) end
+        end
+    end
+    panel.gearItems, panel.gearFor = gear, who and addon.QueueCharName(who) or nil
+    if #items == 0 and #gear == 0 and not hadItems then
         panel:Hide()
         return
     end
     hadItems = true
     Place()
     local lines = {}
-    if #items == 0 then
+    if #items == 0 and #gear == 0 then
         table.insert(lines, addon:Colorize("All in your bags.", "profit"))
-    else
+    elseif #items > 0 then
         table.insert(lines, addon:Colorize("For your queue:", "muted"))
         for _, it in ipairs(items) do table.insert(lines, it.quantity .. " " .. it.name) end
     end
     panel.list:SetText(table.concat(lines, "\n"))
-    local y = 30 + math.max(panel.list:GetStringHeight(), LINE_HEIGHT) + 8
+    local y = 30 + (#lines > 0 and math.max(panel.list:GetStringHeight(), LINE_HEIGHT) + 8 or 0)
     if #items > 0 then
         panel.button:SetLabel(taking and "Taking..." or "Take all")
         panel.button:ClearAllPoints()
@@ -211,6 +235,24 @@ Update = function()
         y = y + 26 + 10
     else
         panel.button:Hide()
+    end
+    panel.gear:SetShown(#gear > 0)
+    panel.gearButton:SetShown(#gear > 0)
+    if #gear > 0 then
+        local list, n = { addon:Colorize("To disenchant:", "muted") }, 0
+        for i, it in ipairs(gear) do
+            n = n + it.quantity
+            if i <= GEAR_LINES then table.insert(list, it.quantity .. " " .. it.name) end
+        end
+        if #gear > GEAR_LINES then table.insert(list, string.format("and %d more kinds", #gear - GEAR_LINES)) end
+        panel.gear:SetText(table.concat(list, "\n"))
+        panel.gear:ClearAllPoints()
+        panel.gear:SetPoint("TOPLEFT", 10, -y)
+        y = y + math.max(panel.gear:GetStringHeight(), LINE_HEIGHT) + 8
+        panel.gearButton:SetLabel(taking and "Taking..." or string.format("Take %d to disenchant", n))
+        panel.gearButton:ClearAllPoints()
+        panel.gearButton:SetPoint("TOPLEFT", 10, -y)
+        y = y + 26 + 10
     end
     panel:SetHeight(y)
     panel:Show()

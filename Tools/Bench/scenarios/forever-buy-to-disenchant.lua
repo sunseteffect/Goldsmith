@@ -15,7 +15,11 @@ local addon = bench.Login("Mysticmead", { db = db })
 addon:DisenchantDB()
 bench.Equal("lab: least each", addon:Setting("disenchantEach"), 500)
 bench.Equal("lab: least return, never changed there", addon:Setting("disenchantReturn"), 5)
+GoldsmithDB.settings.disenchantReturn, GoldsmithDB.settings.buyShare = nil, nil
+bench.Equal("20% return to start with", addon:Setting("disenchantReturn"), 20)
+bench.Equal("10% of your gold to start with", addon:Setting("buyShare"), 10)
 GoldsmithDB.settings.disenchantEach, GoldsmithDB.settings.disenchantReturn = 100, 10
+GoldsmithDB.settings.buyShare = 25
 addon:SetSetting("flipMin", 50)
 GetMoney = function() return 10000000 end
 local me = addon:CharKey()
@@ -49,6 +53,146 @@ GoldsmithDB.settings.disenchantEach = 100
 bench.Check("bid only: left out", Flips({ [ARMOR] = { { 500, 1 } } }, { [ARMOR] = 500 })[ARMOR] == nil)
 bench.Check("a proven weapon: listed", Flips({ [WEAPON] = { { 100, 1 } } })[WEAPON] ~= nil)
 bench.Check("a low weapon, not proven: left out", Flips({ [LOW] = { { 1, 1 } } })[LOW] == nil)
+
+-- The most one may cost: a quarter of your gold here
+GetMoney = function() return 2000 end
+local list, over = addon:DisenchantFlips({ [ARMOR] = { { 500, 5 }, { 600, 1 } } })
+bench.Equal("5s of 20s: five of them, not the 6s one", list[1] and list[1].count, 5)
+bench.Equal("nor bought down to it later", list[1] and list[1].limit, 500)
+GetMoney = function() return 1900 end
+list, over = addon:DisenchantFlips({ [ARMOR] = { { 500, 5 } } })
+bench.Equal("5s of 19s: left out", #list, 0)
+bench.Equal("and counted, so the list says why", over, 1)
+addon:SetSetting("buyShare", 0)
+bench.Equal("no limit: listed", #(addon:DisenchantFlips({ [ARMOR] = { { 500, 5 } } })), 1)
+addon:SetSetting("buyShare", 25)
+GetMoney = function() return 10000000 end
+
+-- How often it loses, while buying. Bench Green: 75% dust (1-2 at 4s 11c),
+-- 20% essence (1-2 at 12s 35c), 5% shard (30s 40c)
+local function Hover(row)
+    local out = {}
+    addon:AddDisenchantFlipLines({ AddLine = function() end, AddDoubleLine = function(_, a, b) table.insert(out, a .. " | " .. b) end }, row)
+    return table.concat(out, "\n")
+end
+bench.Near("at 5s: one dust loses, 37.5%", addon:DisenchantLossChance(ARMOR, 500), 0.375, 0.001)
+bench.Near("at 9s: any dust loses, 75%", addon:DisenchantLossChance(ARMOR, 900), 0.75, 0.001)
+bench.Near("at 4s: never", addon:DisenchantLossChance(ARMOR, 400), 0, 0.001)
+bench.Near("bell curve: one swing up", addon:LossChance(100, 100), 0.1587, 0.0005)
+bench.Near("and one down", addon:LossChance(-100, 100), 0.8413, 0.0005)
+bench.Has("hover, no pile: one line", Hover(Flips({ [ARMOR] = { { 500, 1 } } })[ARMOR]), "Risk of a loss | 38%", true)
+bench.HasNot("the rest under Ctrl", Hover(Flips({ [ARMOR] = { { 500, 1 } } })[ARMOR]), "Loses money", true)
+local plainExtra = addon.TooltipExtra
+addon.TooltipExtra = function() return true end
+bench.Has("hover: one", Hover(Flips({ [ARMOR] = { { 500, 1 } } })[ARMOR]), "Loses money | 2 in 5", true)
+local many = Hover(Flips({ [ARMOR] = { { 500, 40 } } })[ARMOR])
+bench.Has("hover: one of many", many, "One loses money | 2 in 5", true)
+bench.Has("hover: all of them", many, "All 40 together | rarely", true)
+-- Orange as soon as it reads "1 in 4" (user, 2026-12-29: a white one at 24%)
+local realChance = addon.DisenchantLossChance
+local function Orange(chance)
+    addon.DisenchantLossChance = function() return chance end
+    local text, green
+    addon:AddDisenchantFlipLines({ AddLine = function() end, AddDoubleLine = function(_, a, b, _, _, _, _, g)
+        if a == "Loses money" then text, green = b, g end
+    end }, Flips({ [ARMOR] = { { 500, 1 } } })[ARMOR])
+    addon.DisenchantLossChance = realChance
+    return text, green == 0.6
+end
+local text, orange = Orange(0.23)
+bench.Check("23%: 1 in 4, orange", text == "1 in 4" and orange, text)
+text, orange = Orange(0.21)
+bench.Check("21%: 1 in 5, white", text == "1 in 5" and not orange, text)
+
+-- With what you've bought so far (user, 2026-12-29: "i buy over a span of
+-- time"): on every character of this side, not the other's
+addon.TooltipExtra = plainExtra
+bench.HasNot("nothing bought yet: not with a pile", many, "Risk of a loss, with", true)
+local realPurchases = addon.ledger.index
+addon.SetTestPile = function(n, paid)
+    local ix = realPurchases(addon.ledger)
+    addon.ledger.index = function() return setmetatable({ purchasesByID = setmetatable({ [ARMOR] = { { id = 99990077,
+        timestamp = time() - 100, quantity = n, totalCopper = n * paid, itemID = ARMOR, character = me:match("^[^-]+"),
+        realm = me:match("-(.+)$") } } }, { __index = ix.purchasesByID }) }, { __index = ix }) end
+end
+local realSame, realWay = addon.EntrySameSide, addon.BestWayOut
+addon.EntrySameSide = function() return true end
+addon.BestWayOut = function(_, id) return { best = "disenchant", de = value } end
+local held = GoldsmithDB.disenchant.held or {}
+GoldsmithDB.disenchant.held = { ["Bank Alt-Bench"] = { bags = { [ARMOR] = 4 }, mail = { [ARMOR] = 6 } },
+    ["Foe-Bench"] = { bags = { [ARMOR] = 50 } } }
+local realSide = addon.SameSide
+addon.SameSide = function(_, key) return key ~= "Foe-Bench" end
+addon.SetTestPile(100, 700)
+local three = Flips({ [ARMOR] = { { 700, 3 } } })[ARMOR]
+local n, before, after = addon:DisenchantRiskWith(ARMOR, three.gain, three.detail.swing, 3)
+bench.Equal("ten on the alt, none of the other side's", n, 10)
+bench.Near("ten now", before, addon:LossChance(10 * (value - 700), three.detail.swing * math.sqrt(10)), 0.0001)
+bench.Near("thirteen with these", after, addon:LossChance(13 * (value - 700), three.detail.swing * math.sqrt(13)), 0.0001)
+bench.Check("three more alike: safer", after < before, before .. " > " .. after)
+bench.Has("hover: now", Hover(three), string.format("Risk of a loss, with your 10 | %d%% to %d%%", before * 100 + 0.5, after * 100 + 0.5), true)
+-- A few: every roll counted out. One dust or two at 4s 11c, an essence or
+-- two, a shard: bought at 7s, one dust (37.5%) is a loss of 2s 89c
+local from, to, loses = addon:DisenchantSpread({ ARMOR }, false, 700)
+bench.Near("one: the usual worst is one dust", from, 411 - 700, 1)
+bench.Near("one: how often it loses", loses, 0.375, 0.001)
+bench.Check("never loses more than it cost", from > -700)
+local _, _, two = addon:DisenchantSpread({ ARMOR, ARMOR }, false, 1400)
+-- Two: 1+1, 1+2 dust (8s 23c, 12s 34c) lose at 14s; and any with one dust
+-- and one essence is over
+bench.Near("two: both ways counted", two, 0.375 * 0.375 + 2 * 0.375 * 0.375, 0.001)
+local realExtra = addon.TooltipExtra
+addon.TooltipExtra = function() return true end
+local ctrl = Hover(three)
+bench.Has("Ctrl: which, and who has them", ctrl, "Bench Green x10 | Bank's ", true)
+bench.Has("in the bags", ctrl, "Bank's bags", true)
+bench.Has("and the mail", ctrl, "Bank's mail", true)
+addon.TooltipExtra = realExtra
+local _, b2, a2 = addon:DisenchantRiskWith(ARMOR, 500, 20000, 1)
+bench.Check("one dear one that swings far: riskier", a2 > b2, b2 .. " > " .. a2)
+-- Values count a Salvager; its cost is the whole round's, only in the panel
+-- and the to-do (user, 2026-12-29)
+local realPrice = addon.GetMarketPrice
+addon.GetMarketPrice = function(self, id) if id == 279985 then return 15098 end return realPrice(self, id) end
+GoldsmithDB.settings.salvager = true
+local on = addon:DisenchantValue(ARMOR, true)
+local _, b3 = addon:DisenchantRiskWith(ARMOR, three.gain, three.detail.swing, 3)
+bench.Near("Salvager on: what it adds, not what it costs", b3, addon:LossChance(10 * (on.value - 700), on.swing * math.sqrt(10)), 0.0001)
+GoldsmithDB.settings.salvager = nil
+addon.GetMarketPrice = realPrice
+bench.Equal("the panel: this character's only", addon:DisenchantPile().count, 0)
+addon.ledger.index, addon.EntrySameSide, addon.BestWayOut, addon.SameSide = realPurchases, realSame, realWay, realSide
+GoldsmithDB.disenchant.held = held
+bench.Fire("BAG_UPDATE_DELAYED") bench.Advance(3)
+bench.Check("bags kept for your other characters", type(GoldsmithDB.disenchant.held[me].bags) == "table")
+
+-- Epics: not until yours prove it (user, 2026-12-29: a 57g Warbear Helm)
+local EPIC, NEXUS = 990105, 20725
+bench.AddItem(EPIC, "Bench Epic Helm", { quality = 4, level = 61, classID = 4, sellPrice = 10, stack = 1 })
+prices[NEXUS] = 460000
+local function EpicRow() return Flips({ [EPIC] = { { 500000, 1 } } })[EPIC] end
+bench.Check("an epic: still has a value", (addon:DisenchantValue(EPIC) or {}).value ~= nil)
+bench.Check("not proven: left out", EpicRow() == nil)
+local log = GoldsmithDB.disenchant.log
+for _ = 1, 3 do table.insert(log, { itemID = EPIC, time = time(), mats = { [NEXUS] = 1 } }) end
+bench.Check("one crystal each time, never two: still out", EpicRow() == nil)
+table.insert(log, { itemID = EPIC, time = time(), mats = { [NEXUS] = 2 } })
+local er = EpicRow()
+bench.Check("one and two seen: listed", er ~= nil)
+-- What one bad roll costs, when it's much of your gold
+local function Lines(row)
+    local out = {}
+    addon:AddDisenchantFlipLines({ AddLine = function() end,
+        AddDoubleLine = function(_, a, b) table.insert(out, a .. " | " .. b) end }, row)
+    return table.concat(out, "\n")
+end
+bench.Near("worst: one crystal", er and er.detail.worst, 437000, 1)
+GetMoney = function() return 550000 end
+bench.Check("over a quarter of 55g: not listed", EpicRow() == nil)
+bench.Has("6g 30s down is much of 55g", Lines(er), "Worst roll | -", true)
+GetMoney = function() return 10000000 end
+bench.HasNot("not of 1,000g", Lines(er), "Worst roll", true)
+for _ = 1, 4 do table.remove(log) end
 
 -- Who disenchants
 GoldsmithDB.characters[me].professions.Enchanting = nil

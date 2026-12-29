@@ -13,6 +13,11 @@
     <Binding name="GOLDSMITH_OPEN_ITEM" category="Goldsmith">
         Goldsmith:OpenHoveredItem()
     </Binding>
+    <!-- Opens the panel. While it's open the key is its button's instead
+         (DisenchantPanel.lua): only a secure button may cast. -->
+    <Binding name="GOLDSMITH_DISENCHANT" category="Goldsmith">
+        Goldsmith:OpenDisenchant()
+    </Binding>
     <!-- Held: runs on press and on release (keystate "down" / "up") -->
     <Binding name="GOLDSMITH_PEEK" category="Goldsmith" runOnUp="true">
         Goldsmith:PeekBinding(keystate == "down")

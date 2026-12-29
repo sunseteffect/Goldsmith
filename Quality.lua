@@ -545,6 +545,12 @@ end
 local function QualityPrice(itemID, name, sharing)
     local market = addon:GetMarketPrice(itemID, true)
     local crafted = CraftedTierCost(itemID, name, sharing)
+    -- Your setting for making materials (craftSave), unless picked to craft
+    if market and crafted and addon:Setting("craftSave") ~= 10
+        and not (GoldsmithDB.materialPicks and GoldsmithDB.materialPicks[itemID] == "Craft") then
+        local share = tonumber(addon:Setting("craftSave"))
+        if not share or crafted * (1 + share / 100) >= market then crafted = nil end
+    end
     local best = market and crafted and math.min(market, crafted) or market or crafted
     local salvage, margin = addon:SalvageUnitCost(itemID, name)
     if salvage and (not best or salvage * (1 + margin) < best) then best = salvage end

@@ -87,6 +87,7 @@ end
 local FACTION_KEYS = {
     "ownScan", "orderBooks", "searchPrices", "priceHistory", "priceSeen", "marketHistory", "dataHistoryDay",
     "scanFail", "fullScanSeen", "scanItemsSeen", "lastFullScan", "lastPriceUpdate",
+    "neutralDays",
 }
 function addon:SwapFactionPrices()
     if not addon.isForever or not GoldsmithDB then return true end
@@ -136,13 +137,45 @@ function addon:PriceHoldsHere(group, itemID)
     return not here or group == here or addon:IsRegionWide(itemID)
 end
 
--- Auctionator's price for an item, regardless of TSM
+-- Auctionator files the neutral AH's prices under your faction, over your own
+-- AH's: Watchman Pauldrons at 1g 24s in Booty Bay became the home price, and
+-- was then "corrected" to TSM's 2g 62s with 2g 40s listed at home (user's
+-- screen, 2026-12-29). It keeps only the day it saw a price, so one from a
+-- day it read the neutral AH isn't used.
+-- GoldsmithDB.neutralDays = { [Auctionator's day] = true }, per faction
+local AUCTIONATOR_DAY_0 = time({ year = 2020, month = 1, day = 1, hour = 0 }) -- its SCAN_DAY_0
+local AUCTIONATOR_DAYS = 21 -- how long it knows a price's day
+local function AuctionatorDay(when) return math.floor((when - AUCTIONATOR_DAY_0) / 86400) end
+local function NeutralDays()
+    if not GoldsmithDB.neutralDays then
+        -- From before this was kept: the last neutral scan's day
+        local scan = GoldsmithDB.neutralScan
+        GoldsmithDB.neutralDays = scan and scan.time and { [AuctionatorDay(scan.time)] = true } or {}
+    end
+    return GoldsmithDB.neutralDays
+end
+local function MarkNeutralDay()
+    local days, today = NeutralDays(), AuctionatorDay(time())
+    days[today] = true
+    for day in pairs(days) do if today - day > AUCTIONATOR_DAYS then days[day] = nil end end
+end
+local GetAuctionatorAge -- below
+local function MaybeNeutral(itemID)
+    if not addon.isForever then return false end
+    local days = NeutralDays()
+    if not next(days) then return false end
+    local age = GetAuctionatorAge(itemID)
+    return age ~= nil and days[AuctionatorDay(time()) - age] == true
+end
+
+-- Auctionator's price for an item, regardless of TSM; nil when it may be
+-- the neutral AH's
 function addon:GetAuctionatorPrice(itemID)
     if not itemID or TourPrices() then return nil end
     local api = Auctionator and Auctionator.API and Auctionator.API.v1
     if not (api and api.GetAuctionPriceByItemID) then return nil end
     local ok, price = pcall(api.GetAuctionPriceByItemID, "Goldsmith", itemID)
-    if ok and price and price > 0 then
+    if ok and price and price > 0 and not MaybeNeutral(itemID) then
         return price
     end
 end
@@ -153,7 +186,7 @@ function addon:ScannedThisSession()
     return GoldsmithDB.lastPriceUpdate ~= nil and GoldsmithDB.lastPriceUpdate >= sessionStart
 end
 
-local function GetAuctionatorAge(itemID)
+GetAuctionatorAge = function(itemID)
     if TourPrices() then return nil end
     local api = Auctionator and Auctionator.API and Auctionator.API.v1
     if not (api and api.GetAuctionAgeByItemID) then return nil end
@@ -962,10 +995,12 @@ local OUTLIER_HIGH_RATIO = 5
 -- bought it at TSM's 110.42g (user, 2026-10-24). Real when Goldsmith's own
 -- saved prices for the days before today (at least SUSTAINED_DAYS of the
 -- last SUSTAINED_LOOKBACK) have a median within SUSTAINED_RATIO of it; a
--- lone undercut under a steady price still isn't.
+-- lone undercut under a steady price still isn't. Any item your scans saw
+-- (GetDayPrices), not only tracked ones: a writ at 7s 90c, 30 listed and
+-- about 4s for days, was priced at TSM's 49s 96c (user's screen, 2026-12-29).
 local SUSTAINED_DAYS, SUSTAINED_LOOKBACK, SUSTAINED_RATIO = 2, 4, 1.25
 local function SustainedLow(itemID, price)
-    local history = GoldsmithDB.priceHistory and GoldsmithDB.priceHistory[itemID]
+    local history = GoldsmithDB.priceHistory and addon:GetDayPrices(itemID)
     if not history then return false end
     local list = {}
     for back = 1, SUSTAINED_LOOKBACK do
@@ -1298,6 +1333,35 @@ function addon:GetOwnSaleRecord(itemName)
     end
     if sold == 0 then return nil end
     return { sold = sold, got = copper / sold, posted = posted }
+end
+
+-- Whether your own sales show an item sells: at least OWN_PROOF sold over the
+-- last OWN_SALES_DAYS days, without listing more than twice what sold. It
+-- overrules TSM's sale rate (user, 2026-12-29: "my own sales overrides TSM
+-- for sure. TSM is just a good baseline").
+local OWN_PROOF, OWN_POSTS_PER_SALE = 3, 2
+local ownSellers
+function addon:SellsForYou(itemID)
+    ownSellers = ownSellers or addon:NewCache()
+    local store = ownSellers:Get()
+    if not store.names then
+        store.names = {}
+        local since = time() - OWN_SALES_DAYS * 86400
+        for _, e in ipairs(addon.ledger:getAll()) do
+            if e.item and (e.timestamp or 0) >= since then
+                local r = store.names[e.item] or { sold = 0, posted = 0 }
+                store.names[e.item] = r
+                if e.type == "REVENUE" and not e.vendor and not e.trade then
+                    r.sold = r.sold + (e.quantity or 0)
+                elseif e.kind == "DEPOSIT" then
+                    r.posted = r.posted + (e.quantity or 0)
+                end
+            end
+        end
+    end
+    local name = itemID and C_Item.GetItemNameByID(itemID)
+    local r = name and store.names[name]
+    return r ~= nil and r.sold >= OWN_PROOF and r.posted <= r.sold * OWN_POSTS_PER_SALE
 end
 
 -- Weapons, armor and profession equipment. They aren't commodities: each
@@ -5279,6 +5343,8 @@ function addon:InitializePricing()
     -- search or browse. Both set lastPriceUpdate; a full scan also sets
     -- lastFullScan, so the window doesn't call a search a scan.
     local function OnPricesUpdated(isFullScan)
+        -- The neutral AH's: not a home update, and not for your price history
+        if addon.isForever and addon:LastAHNeutral() then return MarkNeutralDay() end
         local now = time()
         GoldsmithDB.lastPriceUpdate = now
         if isFullScan then GoldsmithDB.lastFullScan = now end

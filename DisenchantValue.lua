@@ -56,12 +56,13 @@ function addon:DisenchantMaterialValue(matID)
     price = price or market
     if not price then return nil end
     local rate = addon:GetSaleRate(matID)
-    local slow = rate ~= nil and rate < SLOW_RATE
+    local slow = rate ~= nil and rate < SLOW_RATE and not addon:SellsForYou(matID)
     return price * (1 - AH_CUT) * (slow and 0.5 or 1), slow
 end
 
 -- { value, swing (copper), yield = { { itemID, count, chance, value, slow } }
--- most first, unpriced, unproven } or nil when it can't be disenchanted.
+-- most first, unpriced, unproven, worst (what the least it can give is
+-- worth) } or nil when it can't be disenchanted.
 -- swing: how far one disenchant lands from the average (standard
 -- deviation). It gives one of the materials, a count even across its range.
 -- salvager: count one or not (default: the setting). materials: a table that
@@ -86,12 +87,106 @@ function addon:DisenchantValue(itemID, salvager, materials)
         if not each then out.unpriced = true end
         each = each or 0
         total = total + chance * mean * each
+        out.worst = math.min(out.worst or math.huge, least * each)
         squares = squares + chance * each * each * ((n * n - 1) / 12 + extra * (1 - extra) + mean * mean)
         table.insert(out.yield, { itemID = id, count = chance * mean, chance = chance, value = chance * mean * each, slow = slow })
     end
     table.sort(out.yield, function(a, b) return a.count > b.count end)
     out.value, out.swing = total, math.sqrt(math.max(squares - total * total, 0))
     return out
+end
+
+-- How often many rolls together lose money (0-1): their profit against how far
+-- luck swings it. They add up to a bell curve near enough.
+function addon:LossChance(profit, swing)
+    if swing <= 0 then return profit < 0 and 1 or 0 end
+    local x = math.abs(profit / swing) / math.sqrt(2)
+    local t = 1 / (1 + 0.47047 * x)
+    local tail = 0.5 * t * (0.3480242 + t * (-0.0958798 + t * 0.7478556)) * math.exp(-x * x)
+    return profit >= 0 and tail or 1 - tail
+end
+
+-- Every result of one disenchant: { { copper, chance } }. nil without prices.
+local function Rolls(itemID, salvager)
+    local odds = addon:ItemDisenchantOdds(itemID)
+    if not odds then return nil end
+    local rolls = {}
+    for _, o in ipairs(odds) do
+        local each = addon:DisenchantMaterialValue(o[1])
+        if not each then return nil end
+        local extra = salvager and not NO_EXTRA[o[1]] and SALVAGER_EXTRA or 0
+        local share = o[2] / (o[4] - o[3] + 1)
+        for n = o[3], o[4] do
+            table.insert(rolls, { n * each, share * (1 - extra) })
+            if extra > 0 then table.insert(rolls, { (n + 1) * each, share * extra }) end
+        end
+    end
+    return rolls
+end
+
+-- One disenchant at this price, counted out: every material, amount and
+-- Salvager's extra it can give. nil without prices.
+function addon:DisenchantLossChance(itemID, price)
+    local rolls, chance = Rolls(itemID, addon:Setting("salvager") == true), 0
+    if not rolls then return nil end
+    for _, r in ipairs(rolls) do
+        if r[1] < price then chance = chance + r[2] end
+    end
+    return chance
+end
+
+-- A few together, every roll counted out: the bell curve gave pants that cost
+-- 76s a loss of 1g 23s (user, 2026-12-29: "does the luck calc look ok?").
+-- units: itemIDs, one each. Returns what they make two times in three (from,
+-- to) after cost, and how often it's a loss; nil without prices.
+local SPREAD_STEPS = 600
+function addon:DisenchantSpread(units, salvager, cost)
+    local all, most, known = {}, 0, {}
+    for i, id in ipairs(units) do
+        known[id] = known[id] or Rolls(id, salvager)
+        if not known[id] or #known[id] == 0 then return nil end
+        all[i] = known[id]
+        local top = 0
+        for _, r in ipairs(all[i]) do top = math.max(top, r[1]) end
+        most = most + top
+    end
+    local step = math.max(1, most / SPREAD_STEPS)
+    local sums = { [0] = 1 }
+    for _, rolls in ipairs(all) do
+        local nextSums = {}
+        for at, share in pairs(sums) do
+            for _, r in ipairs(rolls) do
+                local to = at + math.floor(r[1] / step + 0.5)
+                nextSums[to] = (nextSums[to] or 0) + share * r[2]
+            end
+        end
+        sums = nextSums
+    end
+    local order, total = {}, 0
+    for at, share in pairs(sums) do
+        table.insert(order, at)
+        total = total + share
+    end
+    table.sort(order)
+    local from, to, loses, seen = nil, nil, 0, 0
+    for _, at in ipairs(order) do
+        local value = at * step - cost
+        seen = seen + sums[at] / total
+        if value < 0 then loses = loses + sums[at] / total end
+        if not from and seen >= 0.16 then from = value end
+        if not to and seen >= 0.84 then to = value end
+    end
+    return from, to or from, loses
+end
+
+-- "1 in 5", for either
+function addon:LossChanceText(chance)
+    if chance < 0.02 then return "rarely" end
+    if chance > 0.8 then return "nearly always" end
+    if chance > 0.55 then return "more often than not" end
+    if chance > 0.45 then return "1 in 2" end
+    if chance > 0.365 then return "2 in 5" end
+    return string.format("1 in %d", math.floor(1 / chance + 0.5))
 end
 
 -- Disenchant it, the AH or a vendor: what one is best for. A vendor wins a
@@ -101,7 +196,7 @@ end
 function addon:BestWayOut(itemID, bound, canDisenchant)
     local d = canDisenchant ~= false and addon:DisenchantValue(itemID) or nil
     local out = { value = 0, detail = d, de = d and d.value > 0 and d.value or nil }
-    local vendor = select(11, C_Item.GetItemInfo(itemID))
+    local vendor = addon:SeenItem(itemID)
     out.vendor = vendor and vendor > 0 and vendor or nil
     if not bound then
         local region, now = addon:GetRegionPrices(itemID), addon:GetAHPrice(itemID)
@@ -109,7 +204,7 @@ function addon:BestWayOut(itemID, bound, canDisenchant)
         if price and now then price = math.min(price, now) end
         out.ahAny = price and price * (1 - AH_CUT)
         local rate = addon:GetSaleRate(itemID)
-        if rate and rate >= AH_MIN_RATE then out.ah = out.ahAny end
+        if rate and rate >= AH_MIN_RATE or out.ahAny and addon:SellsForYou(itemID) then out.ah = out.ahAny end
     end
     if out.de then out.best, out.value = "disenchant", out.de end
     if out.vendor and out.vendor >= out.value then out.best, out.value = "vendor", out.vendor end

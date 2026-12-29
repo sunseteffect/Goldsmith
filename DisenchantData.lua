@@ -57,6 +57,29 @@ local function RowFor(list, itemLevel)
     for _, row in ipairs(list) do if itemLevel <= row[1] then return row end end
 end
 
+-- Epics are the wiki's word only: none of the 739 disenchants logged by
+-- 2026-12-29 was one, and a Warbear Helm bought for 57g on it is one roll of
+-- 1 or 2 Nexus Crystals (user, that night). A row is proven once OWN_NEEDED
+-- of yours gave what it says, the most it says among them.
+local epics = {}
+local function EpicsProven(itemLevel)
+    local row, log = RowFor(EPIC, itemLevel), addon:DisenchantDB().log or {}
+    local known = epics[row[1]]
+    if known and known.log == log and known.n == #log then return known.proven end
+    local fit, odd, most = 0, 0, false
+    for _, e in ipairs(log) do
+        local _, quality, level = addon:SeenItem(e.itemID)
+        if quality == 4 and level and level >= EPIC_FROM and RowFor(EPIC, level) == row then
+            local n = e.mats and e.mats[row[2]]
+            if n and n >= row[3] and n <= row[4] then fit = fit + 1 else odd = odd + 1 end
+            if n == row[4] then most = true end
+        end
+    end
+    local proven = fit >= OWN_NEEDED and fit > odd and most
+    epics[row[1]] = { log = log, n = #log, proven = proven }
+    return proven
+end
+
 -- One disenchant gives one of these: { { itemID, chance (0-1), least, most } },
 -- or nil when gear like this can't be disenchanted
 function addon:DisenchantOdds(itemLevel, quality, isWeapon)
@@ -96,8 +119,8 @@ function addon:LowWeaponRow(itemID)
     return RowFor(GREEN, itemLevel)[1]
 end
 
--- The same for an item, with what your own disenchants taught (Disenchant.lua), then its level and quality, then true when it's a
--- low green weapon whose result isn't proven on Forever. nil: can't be
+-- The same for an item, with what your own disenchants taught (Disenchant.lua), then its level and quality, then true when it's an
+-- epic or a low green weapon whose result isn't proven on Forever. nil: can't be
 -- disenchanted. nil, true: the game hasn't loaded the item yet, ask again.
 function addon:ItemDisenchantOdds(itemID)
     local mine = addon:DisenchantDB()
@@ -116,6 +139,7 @@ function addon:ItemDisenchantOdds(itemID)
     if not (quality and itemLevel) then return nil, true end
     local odds = addon:DisenchantOdds(learned and learned.level or itemLevel, quality, classID == 2)
     if not odds then return nil end
+    if quality == 4 then return odds, itemLevel, quality, not EpicsProven(itemLevel) end
     local row = not learned and addon:LowWeaponRow(itemID)
     return odds, itemLevel, quality, row and not PROVEN_ROWS[row] and not addon:DisenchantWeaponsProven(row) or false
 end

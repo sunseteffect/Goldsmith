@@ -11,6 +11,10 @@ local UI = addon.UI
 --                 (user, 2026-10-12: Cooking filled the list with
 --                 +0.36g Quick Sandwiches)
 --   dealPercent - how far below its usual price a material counts as cheap
+--   craftSave   - % a material must save made yourself (crafted or salvaged)
+--                 for a plan to make it, or "never": bought whenever it has
+--                 a price (Planner.lua; Blvckops on CurseForge, 2026-12-29:
+--                 "smaller margins but the time saved when crafting 100s")
 --   heldDays    - days unsold before a crafted item is held too long
 --   keepDays    - days of transactions and daily gold kept; 0 = forever
 --                 (addon:TrimHistory, Data.lua)
@@ -39,6 +43,10 @@ local UI = addon.UI
 -- here: GoldsmithDB.characters[key].leaveBank (Planner.lua UsesBank).
 --   flipMin     - copper an item must make each to show in Buy to vendor
 --                 (Scan.lua, Forever only; user, 2026-11-05)
+--   buyList, flipVendor, flipDisenchant, neutralFlips - the AH panel's buy
+--                 list and each part of it (Scan.lua, Forever only). On
+--                 their own page, which the list's cog opens (user,
+--                 2026-12-29: change a setting where you think of it)
 --   tradeRep    - Forever's trade company: its tab and the writ and crate
 --                 lines on hovers (TradeTab.lua, Crates.lua). Off for
 --                 players who don't care for the rep (user, 2026-11-20)
@@ -61,6 +69,7 @@ local DEFAULTS = {
     minROI = 15,
     minLine = 10,
     dealPercent = 10,
+    craftSave = 10,
     heldDays = 7,
     keepDays = 0,
     tooltips = "full",
@@ -111,9 +120,9 @@ function addon:SetSetting(key, value)
     GoldsmithDB.settings = GoldsmithDB.settings or {}
     GoldsmithDB.settings[key] = value
     if (key == "flipMin" or key == "disenchantReturn" or key == "disenchantEach" or key == "salvager"
-        or key == "neutralFlips") and addon.RefreshFlips then addon:RefreshFlips() end
+        or key == "neutralFlips" or key == "flipReturn" or key == "flipEach" or key == "buyList" or key == "buyShare" or key == "flipVendor" or key == "flipDisenchant") and addon.RefreshFlips then addon:RefreshFlips() end
     -- Crafts are priced at their disenchant value (DisenchantCraft.lua)
-    if (key == "salvager" or key == "disenchantEverywhere") and addon.DataChanged then addon:DataChanged() end
+    if (key == "salvager" or key == "disenchantEverywhere" or key == "craftSave") and addon.DataChanged then addon:DataChanged() end
     if addon.Refresh then addon.Refresh() end
 end
 
@@ -424,11 +433,12 @@ function addon:IsKept(itemID)
     return itemID ~= nil and GoldsmithDB.kept ~= nil and GoldsmithDB.kept[itemID] ~= nil
 end
 
-function addon:SetKept(itemID, name, kept)
+-- keptText: what chat says instead, with %s for the name
+function addon:SetKept(itemID, name, kept, keptText)
     if not itemID then return end
     GoldsmithDB.kept = GoldsmithDB.kept or {}
     GoldsmithDB.kept[itemID] = kept and { name = name, time = time() } or nil
-    addon:Notify("info", kept and "Keeping %s for yourself: it's left out of Held and Sell now. Undo in Settings > Kept for yourself."
+    addon:Notify("info", kept and (keptText or "Keeping %s for yourself: it's left out of Held and Sell now. Undo in Settings > Kept for yourself.")
         or "%s counts as for sale again.", name or "that item")
     addon:DataChanged()
     if addon.RefreshWindow then addon.RefreshWindow() end
@@ -821,11 +831,17 @@ local CHOICES = {
     minROI = {},
     minLine = {},
     dealPercent = {},
+    craftSave = { { value = 10, label = "10% or more" }, { value = 25, label = "25% or more" },
+        { value = 50, label = "50% or more" }, { value = "never", label = "Never, buy them" } },
     heldDays = {},
     buyOver = {},
     flipMin = {},
     disenchantReturn = {},
     disenchantEach = {},
+    buyShare = { { value = 10, label = "10% of your gold" }, { value = 25, label = "25% of your gold" },
+        { value = 50, label = "50% of your gold" }, { value = 0, label = "No limit" } },
+    flipReturn = {},
+    flipEach = {},
     buyFor = {
         { value = "me", label = "This character's queue" },
         { value = "all", label = "Every character's queue" },
@@ -870,6 +886,13 @@ end
 -- on in retail, which happens after this file loads.
 local function BuildMinLine(forever)
     if forever then DEFAULTS.minLine, DEFAULTS.flipMin = 0.005, 50 end
+    if forever then DEFAULTS.buyList, DEFAULTS.flipVendor, DEFAULTS.flipDisenchant = true, true, true end
+    -- 10 and 20%, from 25 and 10 (user, 2026-12-29: "that's risky"): four
+    -- items could take all your gold, and at 10% even 40 like Mystic's Belt
+    -- lost money nearly 1 time in 5; at 20%, 1 in 20
+    if forever then DEFAULTS.buyShare = 10 end
+    -- A flip's limits, like gear to disenchant
+    if forever then DEFAULTS.flipReturn, DEFAULTS.flipEach = 15, 100 end
     -- Forever only, so retail's count of settings leaves it out
     if forever then DEFAULTS.tradeRep = true end
     -- The neutral AH's prices in plans: off unless you want the trip
@@ -879,7 +902,8 @@ local function BuildMinLine(forever)
     -- itself once you use one), and show values on every character
     if forever then DEFAULTS.salvager, DEFAULTS.disenchantEverywhere = false, true end
     -- What gear must make to be on the AH panel's list to disenchant
-    if forever then DEFAULTS.disenchantReturn, DEFAULTS.disenchantEach = 10, 100 end
+    -- (50c: the lowest greens hold about 2s, user, 2026-12-29)
+    if forever then DEFAULTS.disenchantReturn, DEFAULTS.disenchantEach = 20, 50 end
     CHOICES.minLine = {}
     for _, value in ipairs(forever and { 0, 0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 5, 10 } or { 0, 5, 10, 25, 50, 100 }) do
         table.insert(CHOICES.minLine, { value = value,
@@ -902,9 +926,13 @@ for _, c in ipairs({ { 0, "Any profit" }, { 10, "10c each" }, { 25, "25c each" }
 end
 for _, value in ipairs({ 5, 10, 15, 20, 25, 30, 40, 50 }) do
     table.insert(CHOICES.disenchantReturn, { value = value, label = value .. "%" })
+    table.insert(CHOICES.flipReturn, { value = value, label = value .. "%" })
 end
+table.insert(CHOICES.disenchantEach, { value = 50, label = "50c each" })
 for _, value in ipairs({ 100, 200, 300, 500, 1000, 2000, 5000, 10000 }) do
-    table.insert(CHOICES.disenchantEach, { value = value, label = (value < 10000 and value / 100 .. "s" or value / 10000 .. "g") .. " each" })
+    local label = (value < 10000 and value / 100 .. "s" or value / 10000 .. "g") .. " each"
+    table.insert(CHOICES.disenchantEach, { value = value, label = label })
+    table.insert(CHOICES.flipEach, { value = value, label = label })
 end
 for _, value in ipairs({ 3, 5, 7, 14, 21, 30 }) do
     table.insert(CHOICES.heldDays, { value = value, label = string.format("%d days", value) })
@@ -967,6 +995,12 @@ local HELP = {
         "Cheap materials",
         "How far below its usual price a material has to be for the Overview's Cheap materials today.",
         "The usual price is the middle of the prices saved each day. Until you have 5 days of them, it's Goldsmith Data's price for your region over the last 7 days.",
+    },
+    craftSave = {
+        "Make materials when it saves",
+        "How much cheaper making a material yourself (a bar, a bolt) must be than buying it for a plan to make it.",
+        "Never: always bought, unless it has no price. Less profit, but much less crafting on big batches.",
+        "Right-click a material in a plan to choose for that one: your pick wins over this.",
     },
     heldDays = {
         "Held too long",
@@ -1045,10 +1079,37 @@ local HELP = {
         "The Durotar Supply & Logistics (or Azeroth Commerce Authority) tab, and what Craftsman's Writs and Waylaid Crates cost and give on their hovers.",
         "Off hides them, if you don't do writs or crates.",
     },
+    buyList = {
+        "Show Buy under value",
+        "The list under the scan panel at the AH: cheap things to buy and make gold on, by selling them to a vendor, disenchanting them or selling them at your own AH.",
+    },
+    buyShare = {
+        "Most to spend on one item",
+        "A flip or something to disenchant can lose money, so one that costs more than this isn't listed. It goes by the gold of the character you're on.",
+        "Each item counts on its own, not the whole row. Vendor rows have no limit: a vendor always pays.",
+    },
+    flipVendor = {
+        "Buy to vendor",
+        "Things that cost less on the AH than a vendor pays you for them.",
+    },
+    flipDisenchant = {
+        "Buy to disenchant",
+        "Gear that's worth more disenchanted than it costs, marked DE. Only when one of your characters can disenchant.",
+    },
     flipMin = {
-        "Buy to vendor minimum",
-        "An item must make at least this much each to show in Buy to vendor. Stacks count each item, not the stack.",
+        "Vendor: least each",
+        "What each one must make. Stacks count each item, not the stack.",
         "Any profit lists everything under vendor price.",
+    },
+    flipReturn = {
+        "Flips: least return",
+        "What a flip must return over its price, after the AH cut.",
+        "Higher is safer: it leaves room if the price drops before yours sells.",
+    },
+    flipEach = {
+        "Flips: least each",
+        "And what each one must make. Every one ties up gold until it sells.",
+        "Raise it for fewer, better flips.",
     },
     disenchantReturn = {
         "Disenchant: least return",
@@ -1078,9 +1139,9 @@ local HELP = {
     },
     neutralFlips = {
         "Flips from the neutral AH",
-        "On: at the neutral AH (Booty Bay), the buy list also shows what sells for more at your faction's AH, marked AH. Scan your faction's AH first (its scan counts for 2 days), then the neutral one.",
-        "It lists a few at a time, only items that sell, at your AH's lowest price after its cut. Prices can move before yours sell.",
-        "Off: only what a vendor or disenchanting pays for.",
+        "Things at the neutral AH (Booty Bay) that sell for more at your faction's AH, marked AH.",
+        "Scan your faction's AH first, then the neutral one within 2 days.",
+        "Prices can move before yours sell, so start with a few.",
     },
     buyOver = {
         "Buy without asking",
@@ -1125,7 +1186,7 @@ local HELP = {
         "Key to open Goldsmith",
         "Set key opens the game's Keybindings at Goldsmith's section: click the box next to Show or hide the window and press the key you want.",
         "Goldsmith closes while you do it; press your new key to bring it back.",
-        "More keys are there: Craft next in the queue, Buy next for the queue at the AH, and Open hovered item (hover an item in your bags, the AH or a chat link and press it for the item's page).",
+        "More keys are there: Craft next in the queue, Buy next for the queue at the AH, and Open hovered item (hover an item in your bags, the AH or a chat link and press it for the item's page). On WoW Forever also Disenchant the next item: it opens the Disenchant panel, then each press disenchants one.",
     },
 }
 
@@ -1146,8 +1207,8 @@ local PAGES = {
       intro = "Saved for all your characters. Hover any setting for what it does." },
     { group = "Goldmaking" },
     { key = "suggestions", label = "Suggestions",
-      intro = "What counts as worth crafting, a cheap material, or held too long.",
-      rows = { "minROI", "minLine", "dealPercent", "heldDays" } },
+      intro = "What counts as worth crafting or making yourself, a cheap material, or held too long.",
+      rows = { "minROI", "minLine", "craftSave", "dealPercent", "heldDays" } },
     { key = "ignored", label = "Ignored crafts", list = "ignored",
       intro = "Never suggested, and hidden on the Crafts tab. Turn one off to stop ignoring it. To ignore a craft, right-click it on the Crafts tab." },
     { key = "kept", label = "Kept for yourself", list = "kept",
@@ -1189,14 +1250,25 @@ local PAGES = {
 -- Buy to vendor is Forever only (Scan.lua)
 if addon.isForever then
     for _, page in ipairs(PAGES) do
-        if page.key == "prices" then table.insert(page.rows, "flipMin") end
-        if page.key == "prices" then table.insert(page.rows, "disenchantReturn") end
-        if page.key == "prices" then table.insert(page.rows, "disenchantEach") end
         if page.key == "display" then table.insert(page.rows, "tradeRep") end
         if page.key == "buying" then table.insert(page.rows, 2, "neutralMaterials") end
-        if page.key == "buying" then table.insert(page.rows, 3, "neutralFlips") end
         if page.key == "suggestions" then table.insert(page.rows, "salvager") end
         if page.key == "display" then table.insert(page.rows, "disenchantEverywhere") end
+    end
+end
+if addon.isForever then
+    for i, page in ipairs(PAGES) do
+        if page.key == "buying" then
+            table.insert(PAGES, i + 1, { key = "buylist", label = "Buy under value",
+                intro = "The list at the AH of cheap things to buy and make gold on. Pick what it shows.",
+                rows = { "buyList", "buyShare", "flipVendor", "flipMin", "neutralFlips", "flipReturn", "flipEach", "flipDisenchant", "disenchantReturn", "disenchantEach" },
+                -- heads: a heading over that setting. short: its name
+                -- under one; search and the dashboard say all of it
+                heads = { flipVendor = "Vendor", neutralFlips = "Flips", flipDisenchant = "Disenchant" },
+                short = { flipMin = "Least each", flipReturn = "Least return", flipEach = "Least each",
+                    disenchantReturn = "Least return", disenchantEach = "Least each" } })
+            break
+        end
     end
 end
 local PAGE_BY_KEY, PAGE_OF_ROW = {}, {}
@@ -1234,6 +1306,7 @@ function addon:ResetSettings()
     if addon.UpdateMinimapButton then addon:UpdateMinimapButton() end
     if addon.UpdateScanPanel then addon.UpdateScanPanel() end
     if addon.UpdateCraftCostLines then addon:UpdateCraftCostLines() end
+    if addon.RefreshFlips then addon:RefreshFlips() end
     if addon.Refresh then addon.Refresh() end
 end
 
@@ -1599,6 +1672,7 @@ function addon:CreateSettingsPanel(parent)
 
     rows.minROI = ChoiceRow(content, panel, "minROI", "Worth crafting at", "The ROI a craft needs for Recommended and Best crafts.")
     rows.minLine = ChoiceRow(content, panel, "minLine", "Worth a to-do at", "The gold a suggested batch must make in all.")
+    rows.craftSave = ChoiceRow(content, panel, "craftSave", "Make materials when it saves", "Less than that, plans buy them.")
     rows.dealPercent = ChoiceRow(content, panel, "dealPercent", "Cheap materials", "How far below usual a material's price counts as cheap.")
     rows.heldDays = ChoiceRow(content, panel, "heldDays", "Held too long", "Days unsold before a crafted item is flagged.")
 
@@ -1617,8 +1691,14 @@ function addon:CreateSettingsPanel(parent)
     rows.salvager = ToggleRow(content, panel, "salvager", "Count an Arcane Salvager", "Disenchant values assume you use one.")
     rows.disenchantEverywhere = ToggleRow(content, panel, "disenchantEverywhere", "Disenchant values on every character",
         "Off: only on your enchanter.")
-    rows.flipMin = ChoiceRow(content, panel, "flipMin", "Buy to vendor minimum", "What an item must make each to show in Buy to vendor.")
-    rows.disenchantReturn = ChoiceRow(content, panel, "disenchantReturn", "Disenchant: least return", "What gear must return to show in the AH's buy list.")
+    rows.buyList = ToggleRow(content, panel, "buyList", "Show Buy under value", "Off hides the whole list at the AH.")
+    rows.buyShare = ChoiceRow(content, panel, "buyShare", "Most to spend on one item", "For flips and disenchanting. Vendor rows are safe.")
+    rows.flipVendor = ToggleRow(content, panel, "flipVendor", "Buy to vendor", "What a vendor pays more for than it costs.")
+    rows.flipDisenchant = ToggleRow(content, panel, "flipDisenchant", "Buy to disenchant", "Gear worth more disenchanted than it costs.")
+    rows.flipMin = ChoiceRow(content, panel, "flipMin", "Vendor: least each", "What each one must make.")
+    rows.flipReturn = ChoiceRow(content, panel, "flipReturn", "Flips: least return", "What a flip must return over its price.")
+    rows.flipEach = ChoiceRow(content, panel, "flipEach", "Flips: least each", "And what each one must make.")
+    rows.disenchantReturn = ChoiceRow(content, panel, "disenchantReturn", "Disenchant: least return", "What gear must return over its price.")
     rows.disenchantEach = ChoiceRow(content, panel, "disenchantEach", "Disenchant: least each", "And what each one must make.")
     rows.buyFor = ChoiceRow(content, panel, "buyFor", "Buy next for", "Whose queues Buy next shops for at the AH.")
     rows.neutralMaterials = ToggleRow(content, panel, "neutralMaterials", "Neutral AH for materials",
@@ -1628,7 +1708,28 @@ function addon:CreateSettingsPanel(parent)
             if addon.RefreshWindow then addon.RefreshWindow() end
         end)
     rows.neutralFlips = ToggleRow(content, panel, "neutralFlips", "Flips from the neutral AH",
-        "Its buy list also shows what sells for more at your faction's AH.")
+        "What sells for more at your faction's AH.")
+    -- Greyed while what they're for is off. Still clickable: turning a
+    -- part on with the list off does nothing until the list is on
+    local function Needs(key, on)
+        local row, update = rows[key], rows[key].Update
+        function row:Update()
+            update(self)
+            self:SetAlpha(on() and 1 or 0.5)
+        end
+    end
+    local function ListOn() return addon:Setting("buyList") ~= false end
+    Needs("flipVendor", ListOn)
+    Needs("buyShare", function() return ListOn() and (addon:Setting("neutralFlips") == true or addon:Setting("flipDisenchant") ~= false) end)
+    Needs("neutralFlips", ListOn)
+    Needs("flipDisenchant", ListOn)
+    Needs("flipMin", function() return ListOn() and addon:Setting("flipVendor") ~= false end)
+    for _, key in ipairs({ "flipReturn", "flipEach" }) do
+        Needs(key, function() return ListOn() and addon:Setting("neutralFlips") == true end)
+    end
+    for _, key in ipairs({ "disenchantReturn", "disenchantEach" }) do
+        Needs(key, function() return ListOn() and addon:Setting("flipDisenchant") ~= false end)
+    end
     rows.buyOver = ChoiceRow(content, panel, "buyOver", "Buy without asking", "How much over the plan Buy next pays without a second click.")
     -- This character's, not saved with the rest (no default)
     local who = UnitName and UnitName("player") or "this character"
@@ -1922,6 +2023,12 @@ function addon:CreateSettingsPanel(parent)
         headings[i] = h
         return h
     end
+    -- Headings that break up a long page (user, 2026-12-29: "break it up a bit")
+    local groupHeads = {}
+    local function GroupHead(i)
+        groupHeads[i] = groupHeads[i] or UI.Text(content, "label", "gold")
+        return groupHeads[i]
+    end
     local function Matches(text, words)
         text = (text or ""):lower()
         return text:find(words, 1, true) ~= nil
@@ -1967,6 +2074,8 @@ function addon:CreateSettingsPanel(parent)
         for _, row in pairs(rows) do row:Hide() end
         for _, pool in pairs(listRows) do for _, row in ipairs(pool) do row:Hide() end end
         for _, h in ipairs(headings) do h:Hide() end
+        for _, h in ipairs(groupHeads) do h:Hide() end
+        for _, row in pairs(rows) do row.title:SetText(row.titleText) end
         dash:Hide()
         for _, p in pairs(pages) do p:Hide() end
         emptyText:Hide()
@@ -2053,8 +2162,19 @@ function addon:CreateSettingsPanel(parent)
                 Place(emptyText, 20)
             end
         else
+            local n = 0
             for _, key in ipairs(page.rows) do
-                if Applies(key) then Place(rows[key], rows[key].height or ROW_HEIGHT) end
+                if Applies(key) then
+                    local head = page.heads and page.heads[key]
+                    if head then
+                        n = n + 1
+                        pageY = pageY - 14
+                        GroupHead(n):SetText(head:upper())
+                        Place(GroupHead(n), 14, 6)
+                    end
+                    if page.short and page.short[key] then rows[key].title:SetText(page.short[key]) end
+                    Place(rows[key], rows[key].height or ROW_HEIGHT)
+                end
             end
         end
         area:SetContentHeight(-pageY, keepPlace)

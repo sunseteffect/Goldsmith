@@ -78,13 +78,13 @@ local function PaidFor(itemID)
     local since = time() - COST_DAYS * 86400
     for _, e in ipairs(addon.ledger:getAll()) do
         if e.type == "COST" and e.kind == "PURCHASE" and e.itemID == itemID and (e.timestamp or 0) >= since
-            and (e.quantity or 0) > 0 and (db.used[e.id] or 0) < e.quantity then
+            and (e.quantity or 0) > 0 and (db.used[e.id] or 0) < e.quantity and addon:EntrySameSide(e) then
             db.used[e.id] = (db.used[e.id] or 0) + 1
             return e.totalCopper / e.quantity
         end
     end
     for _, lot in ipairs(GoldsmithDB.craftLots and GoldsmithDB.craftLots[itemID] or {}) do
-        if lot.unitCost and (lot.qty or 0) > 0 and (lot.time or 0) >= since then
+        if lot.unitCost and (lot.qty or 0) > 0 and (lot.time or 0) >= since and (not lot.char or addon:SameSide(lot.char)) then
             local key = (lot.char or "") .. ":" .. lot.time
             local used = db.usedCrafts[key] or 0
             if used < lot.qty then

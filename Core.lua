@@ -41,6 +41,7 @@ BINDING_NAME_GOLDSMITH_TOGGLE = "Show or hide the window"
 BINDING_NAME_GOLDSMITH_CRAFT_NEXT = "Craft next in the queue"
 BINDING_NAME_GOLDSMITH_BUY_NEXT = "Buy next for the queue"
 BINDING_NAME_GOLDSMITH_OPEN_ITEM = "Open hovered item"
+BINDING_NAME_GOLDSMITH_DISENCHANT = "Disenchant the next item (WoW Forever)"
 BINDING_NAME_GOLDSMITH_PEEK = "Hold to see through"
 
 function Goldsmith_OnAddonCompartmentClick()
@@ -1549,7 +1550,7 @@ local function PrintHelp()
     print("  /gsm tour - a short tour of the window")
     print("  /gsm news - what's new in this version")
     print("  /gsm scan - scan the AH for every price (at the AH)")
-    if addon.isForever then print("  /gsm disenchant - gear to disenchant, with the button") end
+    if addon.isForever then print("  /gsm de - gear to disenchant, with the button") end
     print("  /gsm cooldowns - craft cooldowns on every character")
     print("  /gsm gathered - what was counted as gathered today, and what was skipped")
     print("  /gsm buffs - your buffs, and the crafting buffs Goldsmith has seen")

@@ -52,6 +52,18 @@ bench.Near("a Salvager adds 2s 78c each", pile.extra, 2 * (1263 - 985), 3)
 bench.Check("not worth one (6s)", not pile.worthSalvager)
 bench.Equal("nothing on Overview", addon:DisenchantTodo(), nil)
 
+-- The other faction's buy of the same item isn't what yours cost (user's
+-- rifles, 2026-12-29)
+GoldsmithDB.characters["Bench Other-Bench"] = { name = "Bench Other", realm = "Bench", stock = {}, auctions = {},
+    faction = UnitFactionGroup("player") == "Horde" and "Alliance" or "Horde" }
+table.insert(GoldsmithDB.entries, { type = "COST", kind = "PURCHASE", item = "Bench Cloak", itemID = GREEN, quantity = 1,
+    totalCopper = 900, timestamp = time() - 100, character = "Bench Other", realm = "Bench", id = 99990001 })
+addon:DataChanged()
+bench.Equal("not the other side's cost", addon:DisenchantPile().costed, 0)
+GoldsmithDB.characters["Bench Other-Bench"] = nil
+table.remove(GoldsmithDB.entries)
+addon:DataChanged()
+
 -- Bought: its profit; four more on the way in the mail
 addon.ledger:addCost("Enchanting", "Bench Cloak", 1, 500, "PURCHASE", GREEN)
 addon:DisenchantMailed(me, { { OTHER, 4 }, { ORE, 20 } })
@@ -82,22 +94,111 @@ addon:OpenDisenchant()
 local text = table.concat(bench.Screen(), "\n")
 bench.Has("panel: title", text, "GOLDSMITH: DISENCHANT")
 bench.Has("panel: profit", text, "Disenchant profit")
+-- One roll: value 985, paid 500, less nothing for a Salvager (off)
+local sw = addon:DisenchantValue(GREEN).swing
+bench.Near("its swing is counted", pile.squares, sw * sw, 1)
+bench.Has("panel: how far luck goes", text, "Usually ", true)
+bench.Has("and how often it loses", text, "lose", true)
 bench.Has("panel: Salvager worth placing", text, "Place an Arcane Salvager first")
 bench.Has("panel: take the mail out", text, "Take these out first: 4 in your mail.")
+-- On a character that doesn't disenchant: who to mail them to, and no whole
+-- Salvager off a few greens (user's screen, 2026-12-29: -85s)
+do
+    local spell, book, whoWas, price = IsPlayerSpell, C_SpellBook, addon.Disenchanter, prices[SALVAGER]
+    IsPlayerSpell, C_SpellBook = function() return false end, nil
+    addon.Disenchanter = function() return "Lil Test-Bench" end
+    GoldsmithDB.settings.salvager = nil
+    addon:OpenDisenchant()
+    GoldsmithDB.settings.salvager, prices[SALVAGER] = true, 15098
+    addon:OpenDisenchant()
+    local notes = table.concat(bench.Screen(), "\n")
+    bench.Has("panel: mail them to the enchanter", notes, "Mail these to Lil")
+    -- Its own soulbound ones: not to mail
+    local rec = GoldsmithDB.disenchant.held[me]
+    local bankWas, boundWas = rec.bank, rec.bankBound
+    rec.bank, rec.bankBound = { [GREEN] = 3, [OTHER] = 1 }, { [GREEN] = 1, [OTHER] = 1 }
+    bench.Equal("three of one, one bound, and a bound one: two to mail", addon:DisenchantPile().inBank, 2)
+    rec.bank, rec.bankBound = bankWas, boundWas
+    bench.HasNot("no Salvager warning there", notes, "Values count an Arcane Salvager")
+    bench.HasNot("nor one to place", notes, "Place an Arcane Salvager")
+    -- One paid 5s for, worth 9s 85c without a Salvager
+    bench.Has("too few for a Salvager: the profit without one", notes, addon:FormatSignedMoney(485))
+    GoldsmithDB.settings.salvager, prices[SALVAGER] = nil, price
+    IsPlayerSpell, C_SpellBook, addon.Disenchanter = spell, book, whoWas
+    addon:OpenDisenchant()
+end
+-- Another of your characters still has some to mail over; not soulbound
+-- ones, nor the other side's (user, 2026-12-29)
+do
+    local heldWas, sideWas = GoldsmithDB.disenchant.held, addon.SameSide
+    addon.SameSide = function(_, key) return key ~= "Foe-Bench" end
+    GoldsmithDB.disenchant.held = { [me] = heldWas[me], ["Bank Alt-Bench"] = { bags = { [GREEN] = 1 }, bank = { [GREEN] = 2, [OTHER] = 2 }, bankBound = { [OTHER] = 2 } },
+        ["Foe-Bench"] = { bank = { [GREEN] = 9 } } }
+    addon:OpenDisenchant()
+    local notes = table.concat(bench.Screen(), "\n")
+    bench.Has("panel: who has more", notes, "Bank has more: 1 in bags, 2 in bank.")
+    bench.HasNot("not the other side's", notes, "Foe")
+    GoldsmithDB.disenchant.held, addon.SameSide = heldWas, sideWas
+    addon:OpenDisenchant()
+end
 local button = GoldsmithDisenchantButton
 bench.Equal("armed with the spell", button:GetAttribute("type1"), "spell")
 local first = list[1]
 bench.Check("on a bag slot", button:GetAttribute("target-item") ~= nil)
+-- The hover opens where there's room, not over the panel (user, 2026-12-29)
+button:SetSize(280, 40)
+for _, at in ipairs({ { 300, "ANCHOR_RIGHT" }, { 1600, "ANCHOR_LEFT" } }) do
+    button._left = at[1]
+    button._scripts.OnEnter(button)
+    bench.Equal("panel at " .. at[1], GameTooltip._anchor, at[2])
+end
 -- Right-click keeps it, in Kept for yourself
 button._scripts.PreClick(button, "RightButton")
 bench.Equal("right-click: no spell", button:GetAttribute("type1"), nil)
-button._scripts.PostClick(button, "RightButton")
-bench.Advance(1)
+local before = #(addon:BagDisenchants())
+local function Menu(pick)
+    local labels = {}
+    button._scripts.PostClick(button, "RightButton")
+    local root = { CreateTitle = function() end, CreateButton = function(_, text, fn)
+        table.insert(labels, text)
+        if pick and text:find(pick, 1, true) then fn() end
+    end }
+    bench.world.lastMenu(nil, root)
+    bench.Advance(1)
+    return table.concat(labels, " | ")
+end
+-- Only a menu: a stray click kept things (user, 2026-12-29)
+bench.Has("a menu to keep it", Menu(), "for yourself", true)
+bench.Equal("opening it keeps nothing", #(addon:BagDisenchants()), before)
+bench.Check("armed again", button:GetAttribute("type1") == "spell")
+bench.Chat()
+Menu("Keep ")
+bench.Has("chat says how to undo", bench.Chat(), "To undo, right-click the Disenchant panel", true)
+bench.Equal("picked: kept", #(addon:BagDisenchants()), before - 1)
+bench.Has("the panel says so", table.concat(bench.Screen(), "\n"), "1 kept for yourself.", true)
+bench.Has("what clicks do, on the panel", table.concat(bench.Screen(), "\n"), "Click: disenchant", true)
+bench.Has("undo too", table.concat(bench.Screen(), "\n"), "Right-click: keep or undo", true)
+bench.Has("undo in the same menu", Menu(), "Stop keeping", true)
+Menu("Stop keeping")
+bench.Equal("back on the list", #(addon:BagDisenchants()), before)
+bench.HasNot("nothing kept: no line", table.concat(bench.Screen(), "\n"), " kept for yourself", true)
+Menu("Keep ")
 bench.Equal("kept: one left", #(addon:BagDisenchants()), 1)
 bench.Check("in Kept for yourself", #addon:GetKeptItems() >= 2)
+-- A key for it: the button's only while the panel is open
+bench.HasNot("no key: not named", table.concat(bench.Screen(), "\n"), "Click or", true)
+bench.world.keys = { GOLDSMITH_DISENCHANT = "F6" }
+bench.Fire("UPDATE_BINDINGS")
+bench.Equal("key clicks the button", bench.world.overrides.F6, "GoldsmithDisenchantButton:LeftButton")
+bench.Has("named on the panel", table.concat(bench.Screen(), "\n"), "Click or F6: disenchant", true)
+GoldsmithDisenchant:Hide()
+bench.Equal("closed: not the button's", bench.world.overrides.F6, nil)
+addon:OpenDisenchant()
+bench.Equal("open again: it is", bench.world.overrides.F6, "GoldsmithDisenchantButton:LeftButton")
 -- Combat hides it and brings it back
 bench.Fire("PLAYER_REGEN_DISABLED")
 bench.Check("combat: hidden", not GoldsmithDisenchant:IsShown())
+bench.Equal("combat: key let go", bench.world.overrides.F6, nil)
 bench.Fire("PLAYER_REGEN_ENABLED")
 bench.Check("after: back", GoldsmithDisenchant:IsShown())
 GoldsmithDisenchant:Hide()
@@ -105,6 +206,21 @@ GoldsmithDisenchant:Hide()
 aura = true
 bench.Fire("UNIT_AURA", "player")
 bench.Check("Salvager placed: opens", GoldsmithDisenchant:IsShown())
+-- What's left is worth, its cost not taken off again; the hover follows
+GoldsmithDB.settings.salvager = true
+addon.ledger:addCost("Enchanting", "Bench Boots", 1, 500, "PURCHASE", OTHER)
+local at = addon:DisenchantPile()
+addon:OpenDisenchant()
+bench.Has("Salvager placed: not charged again", table.concat(bench.Screen(), "\n"),
+    "+" .. addon:FormatMoney(math.floor(at.costedValue - at.paid + 0.5)), true)
+GoldsmithDB.settings.salvager = nil
+local drawn, setBag = 0, GameTooltip.SetBagItem
+GameTooltip.SetBagItem = function() drawn = drawn + 1 end
+button._scripts.OnEnter(button)
+bench.Fire("BAG_UPDATE_DELAYED") bench.Advance(1)
+bench.Check("hover drawn again for the next item", drawn >= 2)
+GameTooltip:SetOwner(UIParent)
+GameTooltip.SetBagItem = setBag
 bench.HasNot("no longer asks to place one", table.concat(bench.Screen(), "\n"), "Place an Arcane Salvager first")
 aura = false
 bench.Fire("UNIT_AURA", "player")

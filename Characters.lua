@@ -128,6 +128,15 @@ function addon:SameSide(charKey, fromKey)
     return theirs == mine
 end
 
+-- The same for a ledger entry, which has a name and a realm, not a key: a
+-- name alone matches no character, and unknown counts as this side (the
+-- "4 of 4 posted" from the Horde side, still there after its first fix,
+-- 2026-12-29)
+function addon:EntrySameSide(e)
+    if not addon.isForever or not (e.character and e.realm) then return true end
+    return addon:SameSide(addon:CharKeyFor(e.character, e.realm))
+end
+
 -- Forever: only the faction you're on, until "Only Alliance" (the header)
 -- is unticked (user, 2026-12-25: "they don't really interact"). Characters
 -- of the other side leave stock, totals, crafts and to-dos

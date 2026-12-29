@@ -55,4 +55,27 @@ bench.Advance(1)
 SendMail("Mysticmead", "", "")
 bench.Advance(2)
 bench.Check("an emptied mail counts nothing", next(GoldsmithDB.inMail[ids.MAGE]) == nil)
+
+-- 4. A send that never went (user, 2026-12-29: 8 greens still in Lumi's
+-- bags, counted as in Liliana's mail): not counted, and the next one is
+local function SendOne()
+    bench.world.sendItems[1] = { ids.BUCKLE, 1 }
+    bench.Fire("MAIL_SEND_INFO_UPDATE")
+    bench.Advance(1)
+    SendMail("Mysticmead", "", "")
+    bench.Advance(2)
+end
+bench.world.sendEmptiesAtOnce = false
+for _, answer in ipairs({ "fail", "none" }) do
+    GoldsmithDB.inMail[ids.MAGE] = {}
+    bench.SetBags({ [ids.BUCKLE] = 1 })
+    bench.world.sendAnswer = answer
+    SendOne()
+    bench.Check(answer .. ": not counted", next(GoldsmithDB.inMail[ids.MAGE]) == nil)
+    bench.Advance(40)
+    bench.world.sendAnswer = nil
+    SendOne()
+    e = GoldsmithDB.inMail[ids.MAGE][ids.BUCKLE]
+    bench.Equal(answer .. ": the next one counts, once", e and e.quantity, 1)
+end
 bench.Done()

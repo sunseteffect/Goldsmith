@@ -92,6 +92,10 @@ local visit = 0                 -- AH visits, so a timer from an earlier one doe
 -- the two later (Idea Board: Flips between auction houses).
 local neutralAH = false
 function addon:AtNeutralAH() return neutralAH end
+-- The AH opened last was the neutral one, still open or not: Auctionator can
+-- finish reading a scan after it closes
+local lastNeutral = false
+function addon:LastAHNeutral() return lastNeutral end
 
 -- The realm group a scan's counts are kept under: the neutral AH's apart,
 -- so its item and listing counts aren't held against your faction AH's
@@ -744,6 +748,7 @@ events:SetScript("OnEvent", function(_, event, added)
     if event == "AUCTION_HOUSE_SHOW" then
         ahOpen = true
         neutralAH = addon.isForever and UnitExists("npc") and UnitFactionGroup("npc") == nil or false
+        lastNeutral = neutralAH
         autoScanComing = false
         local scan = LastScan(neutralAH)
         local last = scan and scan.time
@@ -1112,14 +1117,27 @@ addon.UpdateScanPanel = function() UpdatePanel() end
 
 local FLIP_ROWS = 8
 local FLIP_ROW_HEIGHT = 18
+local flipTop = 0 -- rows scrolled past (mouse wheel)
+-- Which rows show: all, or one way out (user, 2026-12-29: "can i get a check
+-- box to filter by like DE only"). Kept until you log out; all of them while
+-- the one picked has none.
+local flipKind = "all"
+local FLIP_KINDS = { { "all", "All" }, { "disenchant", "DE" }, { "ah", "AH" }, { "vendor", "Vendor" } }
 local flipList = {}
 local flipDear = 0 -- how many rows cost more than you have
 local flipMethod
 local flipListings
 local ShowFlips
 -- How long a scan's list stays up: these listings go fast, and an old list
--- is mostly gone items (user, 2026-11-05: "5min may even be too long")
-local FLIP_FRESH = 300
+-- is mostly gone items (user, 2026-11-05: "5min may even be too long").
+-- 20 minutes since 2026-12-29, saying it's old after 5: it went away while
+-- the user looked an item up ("oh i took too long")
+local FLIP_FRESH, FLIP_OLD = 1200, 300
+-- The last full scan's listings, for the counts a quick scan can't see:
+-- { listings, lots, time, neutral }
+local flipFull
+-- Which items' counts came from there: { [listings] = { [itemID] = true } }
+local flipCounted = setmetatable({}, { __mode = "k" })
 local flipTime
 local flipRun -- the list being worked out after a scan; nil when it's done
 -- Item details still coming in for it (LoadDetails): { ids, at, out (itemID ->
@@ -1202,7 +1220,15 @@ end
 
 -- Someone here can disenchant: the list has gear for that too
 local function DisenchantsToo()
-    return addon.isForever and addon:Disenchanter() ~= nil
+    return addon.isForever and addon:Setting("flipDisenchant") ~= false and addon:Disenchanter() ~= nil
+end
+
+-- Whether the list has a part turned on that works at this AH (Settings >
+-- Buy list). With none, no box, and nothing worked out after a scan.
+local function ListWanted()
+    if addon:Setting("buyList") == false then return false end
+    return addon:Setting("flipVendor") ~= false or DisenchantsToo()
+        or addon.isForever and addon:Setting("neutralFlips") and neutralAH or false
 end
 
 -- What to do with a row's item: DE to disenchant, AH to sell at your own,
@@ -1360,7 +1386,7 @@ local function FlipResults(key)
         end
     end
     local name, listing, why = FlipName(e), CheapestListing(e)
-    local minimum = e.exit == "disenchant" and 0 or addon:Setting("flipMin") or 0
+    local minimum = e.exit and 0 or addon:Setting("flipMin") or 0 -- the others: e.limit
     local tooDear = listing and (listing.unit >= e.sell or e.sell - listing.unit < minimum or (e.limit and listing.unit > e.limit))
     local spent = not listing and why == nil and (not e.boughtIDs or buy.searchedAgain)
     if (spent or tooDear) and NextVariant(e, buy) then
@@ -1600,9 +1626,9 @@ end
 -- What money makes spent on the best returns first: whole items while
 -- they fit, then a share of the next. An estimate, as each buy is one
 -- listing
-FlipGainFor = function(money)
+FlipGainFor = function(money, list)
     local best = {}
-    for _, e in ipairs(flipList) do
+    for _, e in ipairs(list or flipList) do
         if (e.cost or 0) > 0 and (e.low or 0) <= money then table.insert(best, e) end
     end
     table.sort(best, function(a, b) return a.gain / a.cost > b.gain / b.cost end)
@@ -1638,6 +1664,10 @@ ShowFlips = function()
         return
     end
     if not panel or not panel:IsShown() then return end
+    if not ListWanted() then
+        if flipFrame then flipFrame:Hide() end
+        return
+    end
     if not flipFrame then
         flipFrame = CreateFrame("Frame", nil, panel, "BackdropTemplate")
         UI.Style(flipFrame, "floating", "borderGold")
@@ -1646,12 +1676,52 @@ ShowFlips = function()
         flipFrame:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 0, -4)
         flipFrame.title = UI.Text(flipFrame, "label", "gold")
         flipFrame.title:SetPoint("TOPLEFT", 10, flipFrame.titleY)
+        -- "1-8 of 65", and the wheel for the rest (user, 2026-12-29: "is
+        -- this the full list? the list doesn't scroll does it?")
+        flipFrame.range = UI.Text(flipFrame, "small", "muted", "RIGHT")
+        -- Its settings, where you think of them (user, 2026-12-29: "have
+        -- settings where they take place or are relevant")
+        local cog = CreateFrame("Button", nil, flipFrame)
+        cog:SetSize(16, 16)
+        cog:SetPoint("TOPRIGHT", -8, flipFrame.titleY + 2)
+        cog:SetNormalTexture("Interface\\Buttons\\UI-OptionsButton")
+        cog:SetHighlightTexture("Interface\\Buttons\\UI-OptionsButton", "ADD")
+        cog:SetScript("OnClick", function() addon:ShowSettings("buylist") end)
+        UI.SetTooltip(cog, function(tooltip)
+            tooltip:AddLine("Buy under value settings", 1, 1, 1)
+            tooltip:AddLine("What it shows, or turn it off.", 0.8, 0.8, 0.8, true)
+        end)
+        flipFrame.cog = cog
+        flipFrame.range:SetPoint("RIGHT", cog, "LEFT", -6, 0)
+        flipFrame:EnableMouseWheel(true)
+        flipFrame:SetScript("OnMouseWheel", function(self, delta)
+            if flipRun then return end
+            local was = flipTop
+            flipTop = flipTop - delta * 3
+            ShowFlips()
+            if flipTop == was then return end
+            -- The row under the mouse has another item now
+            for _, row in ipairs(self.rows) do
+                if row:IsShown() and row:IsMouseOver() then row:GetScript("OnEnter")(row) break end
+            end
+        end)
         flipFrame.note = UI.Text(flipFrame, "small", "muted")
         -- Several lines (cost, what your gold makes): UI.Text doesn't
         -- wrap, which cut it to "...to make..." (user, 2026-11-29)
         flipFrame.note:SetWordWrap(true)
         flipFrame.note:SetPoint("TOPLEFT", flipFrame.title, "BOTTOMLEFT", 0, -4)
         flipFrame.note:SetPoint("RIGHT", -10, 0)
+        -- What clicks do, always there (user, 2026-12-29)
+        flipFrame.legend = UI.Text(flipFrame, "small", "muted")
+        flipFrame.legend:SetText(addon:ClickLegendText({ { "click", "twice: buy" }, { "shift", ": search" } }))
+        flipFrame.kinds = {}
+        for i, k in ipairs(FLIP_KINDS) do
+            local chip = UI.Chip(flipFrame, "", function()
+                flipKind, flipTop = k[1], 0
+                ShowFlips()
+            end)
+            flipFrame.kinds[i] = chip
+        end
         flipFrame.rows = {}
         for i = 1, FLIP_ROWS do
             local row = CreateFrame("Button", nil, flipFrame)
@@ -1661,7 +1731,11 @@ ShowFlips = function()
             row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
             row.name = UI.Text(row, "small", "text")
             row.name:SetPoint("LEFT", 0, 0)
-            row.name:SetPoint("RIGHT", -108, 0)
+            -- How many: its own column, as a long name cut it off (user,
+            -- 2026-12-29: "qty is an important field")
+            row.qty = UI.Text(row, "small", "text", "RIGHT")
+            row.qty:SetPoint("RIGHT", -112, 0)
+            row.name:SetPoint("RIGHT", row.qty, "LEFT", -6, 0)
             row.gain = UI.Text(row, "small", "profit", "RIGHT")
             row.gain:SetPoint("RIGHT", -38, 0)
             row.roi = UI.Text(row, "small", "muted", "RIGHT")
@@ -1674,10 +1748,10 @@ ShowFlips = function()
                 if IsShiftKeyDown() and addon:ShiftClickItem(self.entry.itemID) then return end
                 ClickFlip(self.entry)
             end)
-            row:SetScript("OnEnter", function(self)
+            local function DrawHover(self)
                 if not self.entry then return end
                 local e = self.entry
-                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:SetOwner(self, UI.TooltipSide(self))
                 GameTooltip:SetItemByID(e.itemID)
                 GameTooltip:AddLine(" ")
                 if e.exit then
@@ -1685,21 +1759,25 @@ ShowFlips = function()
                     if e.exit == "ah" then
                         addon:AddNeutralFlipLines(GameTooltip, e)
                     else
-                        addon:AddDisenchantFlipLines(GameTooltip, e, flipMethod == "pages")
+                        addon:AddDisenchantFlipLines(GameTooltip, e, flipMethod == "pages" and not e.counted)
                     end
-                    GameTooltip:AddLine(search and "Click to search it and buy" or "Click twice to buy the cheapest. Shift-click to search",
-                        0.6, 0.6, 0.6)
+                    addon:ClickHint(GameTooltip, search and "Click to search it and buy" or "Click twice to buy the cheapest")
+                    if not search then addon:ShiftClickHint(GameTooltip, "Shift-click to search the AH for it") end
                     GameTooltip:Show()
+                    UI.KeepHover(self, DrawHover)
                     return
                 end
-                GameTooltip:AddLine(string.format("%s%d on the AH under vendor price", flipMethod == "pages" and "at least " or "", e.count), 1, 0.82, 0)
+                GameTooltip:AddLine(string.format("%s%d on the AH under vendor price", e.counted and "About " or flipMethod == "pages" and "At least " or "", e.count), 1, 0.82, 0)
                 GameTooltip:AddDoubleLine("Cheapest", addon:FormatMoney(e.low) .. " each", 0.8, 0.8, 0.8, 1, 1, 1)
                 GameTooltip:AddDoubleLine("Vendor pays", addon:FormatMoney(e.sell) .. " each", 0.8, 0.8, 0.8, 1, 1, 1)
                 GameTooltip:AddDoubleLine("Buy them all", addon:FormatMoney(e.cost), 0.8, 0.8, 0.8, 1, 1, 1)
                 GameTooltip:AddDoubleLine("You make", addon:FormatMoney(e.gain), 0.8, 0.8, 0.8, 0.2, 1, 0.2)
-                GameTooltip:AddLine("Click twice to buy the cheapest. Shift-click to search", 0.6, 0.6, 0.6)
+                addon:ClickHint(GameTooltip, "Click twice to buy the cheapest")
+                addon:ShiftClickHint(GameTooltip, "Shift-click to search the AH for it")
                 GameTooltip:Show()
-            end)
+                UI.KeepHover(self, DrawHover)
+            end
+            row:SetScript("OnEnter", DrawHover)
             row:SetScript("OnLeave", function() GameTooltip:Hide() end)
             flipFrame.rows[i] = row
         end
@@ -1708,6 +1786,9 @@ ShowFlips = function()
     local flips = addon.isForever and addon:Setting("neutralFlips") and neutralAH
     flipFrame.title:SetText((both or flips) and "BUY UNDER VALUE" or "BUY TO VENDOR")
     if flipRun then
+        flipFrame.range:SetText("")
+        flipFrame.legend:Hide()
+        for _, chip in ipairs(flipFrame.kinds) do chip:Hide() end
         for _, row in ipairs(flipFrame.rows) do row.entry = nil row:Hide() end
         DrawLoading(flipFrame)
         flipFrame:SetScript("OnUpdate", DrawLoading)
@@ -1718,9 +1799,21 @@ ShowFlips = function()
     end
     flipFrame:SetScript("OnUpdate", nil)
     -- Not what your gold no longer buys, after buying a few
-    local total, cost, list = 0, 0, {}
+    local total, cost, list, counts, all = 0, 0, {}, { all = 0 }, {}
     for _, e in ipairs(flipList) do
         if (e.low or 0) <= GetMoney() or flipBuy and flipBuy.entry == e then
+            local kind = e.exit or "vendor"
+            table.insert(all, e)
+            counts.all, counts[kind] = counts.all + 1, (counts[kind] or 0) + 1
+        end
+    end
+    -- Vendor rows only: the title says so, and they need no tag of their own
+    -- (user, 2026-12-29: "should say buy to vendor?")
+    local vendorOnly = counts.all > 0 and counts.vendor == counts.all
+    if vendorOnly then flipFrame.title:SetText("BUY TO VENDOR") end
+    local kind = counts[flipKind] and flipKind or "all"
+    for _, e in ipairs(all) do
+        if kind == "all" or (e.exit or "vendor") == kind then
             table.insert(list, e)
             total, cost = total + e.gain, cost + (e.cost or 0)
         end
@@ -1740,7 +1833,7 @@ ShowFlips = function()
             addon:FormatMoney(total), addon:FormatMoney(cost), roi)
         local money = GetMoney()
         if money < cost then
-            text = text .. string.format("\nYour %s makes about %s", addon:FormatMoney(money), addon:FormatMoney(FlipGainFor(money)))
+            text = text .. string.format("\nYour %s makes about %s", addon:FormatMoney(money), addon:FormatMoney(FlipGainFor(money, list)))
         end
         flipFrame.note:SetText(text)
     end
@@ -1748,26 +1841,55 @@ ShowFlips = function()
     if learning and learning.left > 0 then
         flipFrame.note:SetText(string.format("%s\nStill checking %s items", flipFrame.note:GetText(), BreakUpLargeNumbers(learning.left)))
     end
+    -- How old, counting up (user, 2026-12-29)
+    if #list > 0 and flipTime and time() - flipTime >= FLIP_OLD then
+        flipFrame.note:SetText(string.format("%s\n%s", flipFrame.note:GetText(), addon:Colorize(
+            string.format("Scanned %d min ago, some may be gone", math.floor((time() - flipTime) / 60)), "warning")))
+    end
     local need = addon:NeutralFlipsNeed()
     if need then flipFrame.note:SetText(flipFrame.note:GetText() .. "\n" .. need) end
     local top = 30 + math.ceil(flipFrame.note:GetStringHeight())
+    -- The ways out in the list, when there's more than one
+    local before
+    for i, k in ipairs(FLIP_KINDS) do
+        local chip, n = flipFrame.kinds[i], counts[k[1]]
+        local show = n ~= nil and counts.all > 0 and counts.all ~= (counts.vendor or counts.disenchant or counts.ah)
+        chip:SetShown(show)
+        if show then
+            chip:SetText(k[2] .. " " .. n)
+            chip:SetSize(chip.label:GetStringWidth() + 14, 18)
+            chip:SetSelected(kind == k[1])
+            chip:ClearAllPoints()
+            if before then chip:SetPoint("LEFT", before, "RIGHT", 4, 0) else chip:SetPoint("TOPLEFT", 10, -top) end
+            before = chip
+        end
+    end
+    if before then top = top + 23 end
     local shown = math.min(#list, FLIP_ROWS)
+    flipTop = math.max(0, math.min(flipTop, #list - shown))
+    flipFrame.range:SetText(#list > shown and string.format("%d-%d of %d", flipTop + 1, flipTop + shown, #list) or "")
     for i, row in ipairs(flipFrame.rows) do
-        local e = list[i]
+        local e = list[i + flipTop]
         row.entry, row.itemID = e, e and e.itemID
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", 10, -top - (i - 1) * FLIP_ROW_HEIGHT)
         row:SetPoint("RIGHT", -10, 0)
         if e then
-            row.name:SetText(string.format("%s%s x%d", FLIP_TAGS[e.exit] or "", FlipName(e), e.count))
+            row.name:SetText((FLIP_TAGS[e.exit] or not vendorOnly and "|cffc8a050V|r " or "") .. FlipName(e))
+            row.qty:SetText((e.counted and "~x" or "x") .. e.count)
             row.gain:SetText(FlipRowText(e))
-            row.roi:SetText(FlipROI(e))
+            local roi = FlipROI(e)
+            row.roi:SetText(roi)
+            -- "Buy 1g 15s" has no ROI beside it: use that room, clear of the quantity
+            row.gain:SetPoint("RIGHT", roi == "" and 0 or -38, 0)
             row:Show()
         else
             row:Hide()
         end
     end
-    flipFrame:SetHeight(top + 6 + shown * FLIP_ROW_HEIGHT)
+    flipFrame.legend:SetShown(shown > 0)
+    flipFrame.legend:SetPoint("TOPLEFT", 10, -top - shown * FLIP_ROW_HEIGHT - 4)
+    flipFrame:SetHeight(top + 6 + shown * FLIP_ROW_HEIGHT + (shown > 0 and 18 or 0))
     flipFrame:Show()
     if not GoldsmithDB.ui2.scanPanel then PlacePanel() end
 end
@@ -1793,7 +1915,7 @@ local function RankFlips(listings, quiet, lots)
         return false
     end
     local minimum = addon:Setting("flipMin") or 0
-    for itemID, rows in pairs(listings) do
+    for itemID, rows in pairs(addon:Setting("flipVendor") ~= false and listings or {}) do
         addon:Yield()
         local sell = SellPrice(itemID)
         if sell and sell > 0 then
@@ -1820,7 +1942,9 @@ local function RankFlips(listings, quiet, lots)
     -- for whichever makes more
     local have = {}
     for _, e in ipairs(flipList) do have[e.itemID] = e end
-    for _, e in ipairs(addon:DisenchantFlips(listings, bidOnly)) do
+    local rows, over = addon:DisenchantFlips(listings, bidOnly)
+    dear = dear + (over or 0)
+    for _, e in ipairs(rows) do
         local vendor = have[e.itemID]
         if Fits(e) and (not vendor or vendor.gain < e.gain) then
             if vendor then DropFlip(vendor) end
@@ -1831,7 +1955,9 @@ local function RankFlips(listings, quiet, lots)
     -- vendor or disenchanting by a quarter, as those are surer
     have = {}
     for _, e in ipairs(flipList) do have[e.itemID] = e end
-    for _, e in ipairs(addon:NeutralFlips(listings, bidOnly)) do
+    rows, over = addon:NeutralFlips(listings, bidOnly)
+    dear = dear + (over or 0)
+    for _, e in ipairs(rows) do
         local sure = have[e.itemID]
         if Fits(e) and (not sure or e.gain >= sure.gain * AH_OVER_SURE) then
             if sure then DropFlip(sure) end
@@ -1852,16 +1978,34 @@ local function RankFlips(listings, quiet, lots)
             e.key, e.variants = e.keys[1], nil
         end
     end
-    local total = 0
-    for _, e in ipairs(flipList) do total = total + e.gain end
+    local total, counted = 0, flipCounted[listings]
+    for _, e in ipairs(flipList) do
+        total = total + e.gain
+        e.counted = counted and counted[e.itemID]
+    end
     return function() SetFlips(flipList, dear, listings, lots, quiet, total) end
 end
 
 SetFlips = function(list, dear, listings, lots, quiet, total)
     flipList, flipDear, flipListings, flipLots, flipBuy = list, dear, listings, lots, nil
     if not quiet then
+        flipTop = 0
         flipTime = time()
-        C_Timer.After(FLIP_FRESH + 1, function() ShowFlips() end)
+        -- Its age, each minute. The first time adds a line and the last one
+        -- takes the list away: not under your mouse, nor in a purchase.
+        local mine, said = flipTime, false
+        local function Redraw()
+            if flipTime ~= mine then return end
+            local old = time() - mine
+            if flipRun or flipBuy or (not said or old > FLIP_FRESH) and flipFrame and flipFrame:IsShown() and flipFrame:IsMouseOver() then
+                C_Timer.After(1, Redraw)
+                return
+            end
+            said = true
+            ShowFlips()
+            if flipTime == mine then C_Timer.After(60 - old % 60, Redraw) end
+        end
+        C_Timer.After(FLIP_OLD, Redraw)
     end
     if #flipList > 0 and not quiet then
         addon:Notify("info", addon:Setting("neutralFlips") and neutralAH and "Goldsmith: %d item%s on the AH under value, about %s to make."
@@ -1872,6 +2016,7 @@ SetFlips = function(list, dear, listings, lots, quiet, total)
 end
 
 function addon:RefreshFlips()
+    if not ListWanted() then ShowFlips() return end
     if flipListings and not flipRun then RankFlips(flipListings, true, flipLots)() end
 end
 
@@ -1970,6 +2115,13 @@ function addon:FlipsAskedFor(itemID) return learning ~= nil and learning.asked[i
 -- meanwhile (user, 2026-12-28). books, lots: what a full scan read already,
 -- so its 290,000 auctions aren't read twice; for a page scan, its results.
 function addon:FindVendorFlips(method, books, lots)
+    if not ListWanted() then
+        -- Nothing left of an older scan either
+        flipRun, flipBuy, learning, flipTime, flipListings = nil, nil, nil, nil, nil
+        wipe(flipList)
+        ShowFlips()
+        return
+    end
     if method ~= "full" then lots = nil end -- a full scan that paged instead
     flipMethod = method
     local mine = {}
@@ -2007,6 +2159,7 @@ function addon:FindVendorFlips(method, books, lots)
     end
     local function Rank()
         if flipRun ~= mine then return end
+        if method == "full" then flipFull = { listings = listings, lots = lots, time = time(), neutral = neutralAH } end
         LoadDetails(listings, mine, function(learn)
             List(nil, learn, function() if not learning and addon.ShopItemsLoaded then addon:ShopItemsLoaded() end end)
         end, function(last)
@@ -2014,6 +2167,40 @@ function addon:FindVendorFlips(method, books, lots)
             if last and addon.ShopItemsLoaded then addon:ShopItemsLoaded() end
             if flipListings == listings then List(true) end
         end)
+    end
+    -- A quick scan sees only each item's cheapest price: a second scan took
+    -- the list from 82g to 8g (user's screen, 2026-12-29). An item still at
+    -- the full scan's price keeps what that one counted.
+    local function KeepCounts()
+        local full = flipFull
+        if not full or full.neutral ~= neutralAH or time() - full.time > FLIP_FRESH then
+            flipFull = nil
+            Rank()
+            return
+        end
+        local ids, i, counted, kept = addon:Keys(listings), 0, {}, {}
+        local function Lowest(rows)
+            local low = math.huge
+            for _, r in ipairs(rows) do if r[1] < low then low = r[1] end end
+            return math.floor(low + 0.5)
+        end
+        local function Step()
+            if flipRun ~= mine then return end
+            local started = debugprofilestop()
+            while i < #ids and debugprofilestop() - started < FRAME_MS do
+                i = i + 1
+                local id = ids[i]
+                local rows = full.listings[id]
+                if rows and Lowest(rows) == Lowest(listings[id]) then
+                    listings[id], counted[id] = rows, true
+                    kept[id] = full.lots and full.lots[id]
+                end
+            end
+            if i < #ids then C_Timer.After(0, Step) return end
+            flipCounted[listings], lots = counted, kept
+            Rank()
+        end
+        Step()
     end
     local api = C_AuctionHouse
     -- The box is drawn first: the game hands over 7,500 results in one go
@@ -2071,7 +2258,7 @@ function addon:FindVendorFlips(method, books, lots)
                         table.insert(listings[key.itemID], { r.minPrice, 1, key })
                     end
                 end
-                if i < #results then C_Timer.After(0, Step) else Rank() end
+                if i < #results then C_Timer.After(0, Step) else KeepCounts() end
             end
             Step()
         end

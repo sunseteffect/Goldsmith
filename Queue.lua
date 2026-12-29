@@ -1466,7 +1466,7 @@ local function PanelLine(i)
         for _, text in ipairs(s and s.blockers or {}) do addon:AddShoppingBlocker(tooltip, text, r.plan) end
         for _, text in ipairs(s and s.notes or {}) do tooltip:AddLine(text, 0.8, 0.8, 0.8, true) end
         if tooltip:NumLines() <= 1 then tooltip:Hide() end
-    end, "ANCHOR_RIGHT")
+    end, UI.TooltipSide)
     return line
 end
 
@@ -1764,7 +1764,7 @@ local function CreatePanel()
                     tooltip:AddLine("Open a vendor that sells it once and Goldsmith remembers where.", 0.6, 0.6, 0.6, true)
                 end
             end
-        end, "ANCHOR_RIGHT")
+        end, UI.TooltipSide)
         panel.stopLines[i] = line
     end
 
@@ -1801,7 +1801,7 @@ local function CreatePanel()
         if not action then return end
         tooltip:AddLine(action.label, 1, 1, 1)
         for _, line in ipairs(action.lines or {}) do tooltip:AddLine(line, 0.8, 0.8, 0.8, true) end
-    end, "ANCHOR_RIGHT")
+    end, UI.TooltipSide)
     panel.hint = UI.Text(panel, "small", "dim", "CENTER")
     panel.hint:SetPoint("TOPLEFT", 10, -HINT_TOP)
     panel.hint:SetPoint("TOPRIGHT", -10, -HINT_TOP)

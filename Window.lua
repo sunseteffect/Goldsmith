@@ -1378,10 +1378,11 @@ function addon:CreateWindow()
     end
 
     -- Opens the window with the settings panel (the minimap button's
-    -- right-click)
-    function addon:ShowSettings()
+    -- right-click), on a page when it's given one (the buy list's cog)
+    function addon:ShowSettings(page)
         frame:Show()
         settings:Show()
+        if type(page) == "string" then settings:Open(page) end
     end
 
     -- Other files call addon.Refresh when data changes. It empties the

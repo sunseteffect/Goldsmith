@@ -606,13 +606,36 @@ local function LogSend(recipient, key, items, via)
     while #log > 20 do table.remove(log, 1) end
 end
 
+-- Sends the game hasn't answered yet, oldest first: { recipient, key, items,
+-- via, at }. Counted only once it says they went: 8 greens mailed to
+-- Liliana never left Lumi's bags, and were counted as in her mail (user,
+-- 2026-12-29).
+local SEND_ANSWER = 30 -- seconds an answer can take
+local unanswered = {}
+local RecordSent
+local sendWatch = CreateFrame("Frame")
+sendWatch:RegisterEvent("MAIL_SEND_SUCCESS")
+sendWatch:RegisterEvent("MAIL_FAILED")
+sendWatch:SetScript("OnEvent", function(_, event)
+    while unanswered[1] and GetTime() - unanswered[1].at > SEND_ANSWER do table.remove(unanswered, 1) end
+    local s = table.remove(unanswered, 1)
+    if s and event == "MAIL_SEND_SUCCESS" then RecordSent(s) end
+end)
+
 local function RecordSend(recipient, via)
     if type(recipient) ~= "string" or recipient == "" then return end
     local key = addon:FindOwnCharacter((strsplit("-", recipient)), addon:RealmName())
     if key == addon.charKey then return end
     local items = ReadSendItems()
     if #items == 0 then items = sendSnapshot end
-    LogSend(recipient, key, items, via)
+    sendSnapshot = {}
+    -- To someone else too: its answer isn't the next one's
+    table.insert(unanswered, { recipient = recipient, key = key, items = items, via = via, at = GetTime() })
+end
+
+RecordSent = function(s)
+    local key, items = s.key, s.items
+    LogSend(s.recipient, key, items, s.via)
     if not key then return end
     -- Greens and blues on the way to your enchanter (DisenchantPanel.lua)
     addon:DisenchantMailed(key, items)
@@ -634,7 +657,6 @@ local function RecordSend(recipient, via)
             if w.quantity <= 0 then onTheWay[it[1]] = nil end
         end
     end
-    sendSnapshot = {}
     if addon.DataChanged then addon:DataChanged() end
 end
 
@@ -847,6 +869,17 @@ function addon:MailJobs()
                     Add(key, entry.itemID, n, false, entry.name)
                 end
             end
+        end
+    end
+    -- Greens for who disenchants; not what's listed for a queue already
+    local who, gear = addon:DisenchantToMail()
+    for _, it in ipairs(gear or {}) do
+        local job, listed = byKey[who], OwnQueueUses(it.itemID)
+        for _, o in ipairs(job and job.items or {}) do listed = listed or o.itemID == it.itemID end
+        if not listed then
+            Add(who, it.itemID, it.quantity, false, it.name)
+            job = byKey[who]
+            if job then job.items[#job.items].gear = true end
         end
     end
     table.sort(jobs, function(a, b) return a.name < b.name end)

@@ -419,6 +419,7 @@ function addon:SkillUpLabel(item)
     return "  |cff" .. SKILL_UP_COLOR[d] .. "+|r"
 end
 
+local EXIT_TAGS = { disenchant = "  |cff9d7bffDE|r", vendor = "  |cffc8a050V|r" }
 local function FillCraftRow(row, item)
     local info, cells = item.info, row.cells
     -- Which expansion it's from (by the recipe's expansion; salvage by
@@ -437,6 +438,9 @@ local function FillCraftRow(row, item)
         label = label .. "  " .. UNCONFIRMED_ICON .. addon:Colorize(cooldown.readyAt
             and ("on cooldown " .. addon:CooldownWait(cooldown.readyAt)) or "on cooldown", "warning")
     end
+    -- What the profit counts on, when it isn't the AH: tagged as in the AH
+    -- panel's buy list
+    if info.exit then label = EXIT_TAGS[info.exit.kind] .. label end
     label = label .. (item.ignored and addon:Colorize("  ignored", "dim") or "")
     -- What follows the name (skill-up arrow, skill needed, cooldown,
     -- ignored) is its own text right after it, and the name is cut short
@@ -1248,7 +1252,7 @@ local function FillPlanRow(row, node)
         end
         if #parts > 0 then extra = addon:Colorize("  · ", "dim") .. addon:Colorize(table.concat(parts, ", "), "gold") end
     elseif node.options and node.options.craft and node.options.craft.maker and best and best ~= node.options.craft
-        and node.options.craft.unit < best.unit and node.toGet > 0 then
+        and node.options.craft.unit < best.unit and node.toGet > 0 and not addon:NeverMakesMaterials() then
         -- Cheaper made on another character, but it saves too little for
         -- the trip (Planner.lua's ALT_CRAFT_MARGIN): bought, and said so
         extra = addon:Colorize("  · ", "dim") .. addon:Colorize("cheaper on " .. CharName(node.options.craft.maker), "muted")
@@ -1396,7 +1400,7 @@ local function PlanTooltip(tooltip, node)
         if node.heldTooFew and option == o.mill then table.insert(tags, "you hold too few") end
         if o.override and node.best == option then table.insert(tags, o.remembered and "your pick, every plan" or "your choice") end
         if o.savesTooLittle == option or (node.altTooLittle and option == o.craft) then
-            table.insert(tags, option.maker and ("on " .. CharName(option.maker) .. ", saves too little") or "saves under 10%")
+            table.insert(tags, option.maker and not addon:NeverMakesMaterials() and ("on " .. CharName(option.maker) .. ", saves too little") or addon:SavesTooLittleText())
         end
         Line(tooltip, "  " .. label, Money(option.unit) .. (#tags > 0 and ("  (" .. table.concat(tags, ", ") .. ")") or ""),
             cheapest == option and "profit" or nil)
@@ -1524,7 +1528,7 @@ local function PlanMenu(node, screen)
                     text = text .. (held and ", best: you have the materials"
                         or (cheaperElsewhere and ", cheapest here") or (o.savesTooLittle and ", best") or ", cheapest")
                 elseif o.savesTooLittle == option or (node.altTooLittle and option == o.craft) then
-                    text = text .. (option.maker and (", on " .. CharName(option.maker) .. ", saves too little") or ", saves under 10%")
+                    text = text .. ", " .. (option.maker and not addon:NeverMakesMaterials() and ("on " .. CharName(option.maker) .. ", saves too little") or addon:SavesTooLittleText())
                 end
                 root:CreateRadio(text,
                     function() return o.override == m.method or (o.override == nil and isCheapest) end,
@@ -4455,6 +4459,13 @@ local function Create(parent)
             addon.RefreshWindow()
         end)
         table.insert(view.filters, view.skillUp)
+        -- Crafts whose profit is in disenchanting them (user, 2026-12-29:
+        -- craft in bulk while away, disenchant it all)
+        view.toDisenchant = UI.Checkbox(list, "To disenchant", function(checked)
+            ui.craftsDisenchant = checked or nil
+            addon.RefreshWindow()
+        end)
+        table.insert(view.filters, view.toDisenchant)
         -- In its place on Not learned yet, where nothing gives a point yet
         view.canLearn = UI.Checkbox(list, "Can learn", function(checked)
             ui.craftsCanLearn = checked or nil
@@ -4568,6 +4579,12 @@ local function Create(parent)
         Explain(view.skillUp, function(tooltip)
             tooltip:AddLine("Has skill up", 1, 1, 1)
             Say(tooltip, "Only crafts that still give a skill point to the character making them.")
+        end)
+    end
+    if view.toDisenchant then
+        Explain(view.toDisenchant, function(tooltip)
+            tooltip:AddLine("To disenchant", 1, 1, 1)
+            Say(tooltip, "Only crafts that make more disenchanted than on the AH or at a vendor. Needs a character who disenchants.")
         end)
     end
     if view.canLearn then
@@ -4776,6 +4793,7 @@ local function Refresh(v, state)
     v.onlyMine:SetChecked(ui.craftsOnlyMine == true)
     v.hideGear:SetChecked(ui.craftsGear == "hide")
     if v.skillUp then v.skillUp:SetChecked(ui.craftsSkillUp == true) end
+    if v.toDisenchant then v.toDisenchant:SetChecked(ui.craftsDisenchant == true) end
     if v.canLearn then v.canLearn:SetChecked(ui.craftsCanLearn == true) end
     v.showIgnored:SetChecked(ui.craftsShowIgnored == true)
     SetCheckLabel(v.showIgnored, string.format("Show ignored (%d)", #addon:GetIgnoredItems()))
@@ -4797,8 +4815,9 @@ local function Refresh(v, state)
     if v.canLearn then
         v.canLearn:SetShown(unlearnedMode)
         v.skillUp:SetShown(not focus and not unlearnedMode)
+        v.toDisenchant:SetShown(not focus and not unlearnedMode)
         v.showIgnored:ClearAllPoints()
-        v.showIgnored:SetPoint("LEFT", unlearnedMode and v.canLearn or v.skillUp, "RIGHT", 18, 0)
+        v.showIgnored:SetPoint("LEFT", unlearnedMode and v.canLearn or v.toDisenchant, "RIGHT", 18, 0)
     end
     -- "cooldown" lists every recipe with a cooldown on any of your
     -- characters, ready or not (Idea Board, 2026-10-28; built 2026-11-10).
@@ -4877,7 +4896,16 @@ local function Refresh(v, state)
         mixed = shown > 1
     end
     -- Hide gear (Show menu): salvage is never gear
-    if ui.craftsGear == "hide" and not focus then
+    local disenchantOnly = ui.craftsDisenchant and addon.isForever and not focus and not unlearnedMode
+    if disenchantOnly then
+        local kept = {}
+        for _, item in ipairs(items) do
+            if item.info.exit and item.info.exit.kind == "disenchant" then table.insert(kept, item) end
+        end
+        items = kept
+    end
+    -- All gear, so not hidden with To disenchant ticked
+    if ui.craftsGear == "hide" and not focus and not disenchantOnly then
         local kept = {}
         -- A frame may pass between items: on a slower laptop the steps
         -- from here to the list took 23.6 ms in one frame (2026-10-12)
@@ -4975,6 +5003,9 @@ local function Refresh(v, state)
         v.list:SetEmptyText(ui.craftsOnlyMine
             and "No craft matches. " .. (addon.char.name or "This character") .. " may not know it: untick Only " .. (addon.char.name or "me") .. ", or pick All professions at the top."
             or "No craft matches. Try All professions at the top, or open the profession that makes it so Goldsmith can load the recipe.")
+    elseif disenchantOnly then
+        v.list:SetEmptyText(show == "recommended" and "Nothing worth crafting to disenchant now. Click All crafts to see the rest."
+            or "None of your crafts make more disenchanted.")
     elseif show == "recommended" then
         v.list:SetEmptyText("Nothing to recommend. Click All crafts to see everything.")
     else
@@ -5046,6 +5077,9 @@ local function Filters(v)
     end
     if ui.craftsSkillUp and addon.isForever and CraftsShow() ~= "unlearned" then
         table.insert(list, { label = "Has skill up", clear = Clear(function() ui.craftsSkillUp = nil end) })
+    end
+    if ui.craftsDisenchant and addon.isForever and CraftsShow() ~= "unlearned" then
+        table.insert(list, { label = "To disenchant", clear = Clear(function() ui.craftsDisenchant = nil end) })
     end
     return list
 end
