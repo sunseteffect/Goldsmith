@@ -7,8 +7,8 @@ local UI = addon.UI
 -- 2026-10-17): a title earned by lifetime profit, four big numbers, then
 -- sections of label and number rows in two columns that scroll. Always
 -- every profession, character and date: the header's filters don't apply
--- here. Share in chat puts a one-line brag in the chat box to send. The
--- numbers come from addon:GetLifetimeStats (Lifetime.lua).
+-- here. The numbers come from addon:GetLifetimeStats (Lifetime.lua). Share
+-- in chat, a one-line brag, was taken out (user, 2026-12-28).
 
 local GAP = 12
 local SCROLL_BAR = 8
@@ -640,31 +640,6 @@ local function FillSection(section, rows)
     section:SetHeight(-y + SECTION_PAD)
 end
 
--- "[Goldsmith] Master · +123,456g lifetime profit · ..." for the chat box
-local function BragText(s)
-    local parts = { string.format("[Goldsmith] %s Goldsmith", s.title),
-        Signed(s.profit) .. " lifetime profit",
-        Count(s.agg.sales) .. " auctions sold" }
-    if s.roi then table.insert(parts, "ROI " .. Roi(s.roi)) end
-    if s.agg.best then table.insert(parts, "best sale " .. Signed(s.agg.best.profit) .. " (" .. (s.agg.best.item or "?") .. ")") end
-    if s.longestStreak > 1 then table.insert(parts, s.longestStreak .. "-day profit streak") end
-    local text = table.concat(parts, " · ")
-    -- Chat lines stop at 255 characters
-    while #text > 250 and #parts > 3 do
-        table.remove(parts)
-        text = table.concat(parts, " · ")
-    end
-    return text
-end
-
-local function OpenChat(text)
-    if ChatFrame_OpenChat then
-        ChatFrame_OpenChat(text)
-    elseif ChatFrameUtil and ChatFrameUtil.OpenChat then
-        ChatFrameUtil.OpenChat(text)
-    end
-end
-
 -- View
 
 local function Create(parent)
@@ -698,20 +673,6 @@ local function Create(parent)
     title:SetText("Lifetime stats")
     view.note = UI.Text(content, "label", "dim")
     view.note:SetPoint("LEFT", title, "RIGHT", 10, -1)
-
-    view.share = UI.Button(content, "Share in chat", 120, 24, function()
-        if view.stats then OpenChat(BragText(view.stats)) end
-    end)
-    view.share:SetPoint("TOPRIGHT", 0, 0)
-    UI.SetTooltip(view.share, function(tooltip)
-        tooltip:AddLine("Share in chat", 1, 1, 1)
-        tooltip:AddLine("Puts a line with your title and best numbers in the chat box, to send to friends or your guild.", 0.8, 0.8, 0.8, true)
-        if view.stats then
-            local r, g, b = addon:Color("gold")
-            tooltip:AddLine(BragText(view.stats), r, g, b, true)
-        end
-        addon:ClickHint(tooltip, "Click to write it in chat (Enter sends it)")
-    end, "ANCHOR_BOTTOM")
 
     view.tiles = {}
     for i = 1, 4 do
@@ -796,7 +757,6 @@ end
 local function Legend()
     return {
         { "hover", ": details and records" },
-        { "click", "Share in chat: brag to your friends" },
     }
 end
 

@@ -37,9 +37,11 @@ C_AddOns.LoadAddOn = function(name)
         { kind = "npc", id = 4, name = "Near", side = "Horde", places = { { area = 33, map = 1434, pins = { 31.7, 28.9 } } } },
         { kind = "npc", id = 5, name = "Ogre", places = { { area = 33, map = 1434, cells = { 1 }, areaWaypoints = { 0.3, 0.5 } } } },
         { kind = "npc", id = 6, name = "Nomap", places = { { area = 618 } } },
+        { kind = "npc", id = 9499, name = "Plugger", places = { { area = 1585 } } },
     }, recipes = {
         [990001] = { vendors = { 1 } }, [1290001] = { trainers = { 2, 3, 4 } }, [1290002] = { trainers = { 2 } },
         [1290003] = { drops = { { category = "world", levels = { 5, 14 } }, { category = "zone", area = 33, method = "fishing" } } },
+        [1290006] = { vendors = { 7 } },
         [1290004] = { drops = { { category = "specific", sources = { 5, 6 } } } },
         [1290005] = { quests = { { name = "Potion", level = 10, alternatives = {
             { sides = { "Alliance" }, starts = { 2 } }, { sides = { "Horde" }, starts = { 4 } } } } } },
@@ -64,6 +66,17 @@ bench.Has("fishing", t, "Fishing: Stranglethorn Vale", true)
 t = Say(1290004)
 bench.Has("mob", t, "Drop: Ogre, Stranglethorn Vale 30, 50", true)
 bench.Has("no map", t, "Drop: Nomap, Winterspring", true)
+-- An area the game has no name for (user's screen, 2026-12-28)
+GetRealZoneText = function(map) return map == 230 and "Blackrock Depths" or "" end
+bench.Equal("in a dungeon", addon:RecipeSourceShort({ recipeID = 1290006 }), "vendor in Blackrock Depths")
+bench.Has("on the hover too", Say(1290006), "Vendor: Plugger, Blackrock Depths", true)
+GetRealZoneText = function() return "" end
+bench.Equal("no name at all: no question mark", addon:RecipeSourceShort({ recipeID = 1290006 }), "vendor in a dungeon")
+-- Bind on pickup or not (user, 2026-12-28)
+GoldsmithRecipeData.bop, GoldsmithRecipeData.teach = { [990001] = 1 }, { [990005] = 2 }
+bench.Equal("binds on pickup", addon:RecipeBinds({ recipeID = 990001 }), true)
+bench.Equal("not bound", addon:RecipeBinds({ recipeID = 990005 }), false)
+bench.Equal("no item teaches it: says nothing", addon:RecipeBinds({ recipeID = 1290001 }), nil)
 bench.Has("your side's quest", Say(1290005), "Quest: Potion, from Near, Stranglethorn Vale 32, 29 | level 10", true)
 bench.Equal("after the name", addon:RecipeSourceShort({ recipeID = 1290001 }), "trainer in Stranglethorn Vale")
 bench.Check("pins it", addon:PinRecipe({ recipeID = 990001 }) and pinned.m == 1452 and math.abs(pinned.x - 0.612) < 0.001)

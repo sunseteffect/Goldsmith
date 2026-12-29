@@ -79,11 +79,19 @@ function addon:DisenchantOdds(itemLevel, quality, isWeapon)
     end
 end
 
+-- Quality and level: as seen before when the game hasn't loaded it
+-- (Scan.lua SeenItem), else the game is asked for it
+local function Details(itemID)
+    local _, quality, itemLevel = addon:SeenItem(itemID)
+    if not quality then _, _, quality, itemLevel = C_Item.GetItemInfo(itemID) end
+    return quality, itemLevel
+end
+
 -- A green weapon too low to be proven by the shipped log: the row it's in,
 -- by its top level. nil for anything else.
 function addon:LowWeaponRow(itemID)
     if SPECIAL[itemID] or select(6, C_Item.GetItemInfoInstant(itemID)) ~= 2 then return nil end
-    local _, _, quality, itemLevel = C_Item.GetItemInfo(itemID)
+    local quality, itemLevel = Details(itemID)
     if quality ~= 2 or not itemLevel or itemLevel >= PROVEN_WEAPON then return nil end
     return RowFor(GREEN, itemLevel)[1]
 end
@@ -96,7 +104,7 @@ function addon:ItemDisenchantOdds(itemID)
     if NEVER[itemID] or mine.refused[itemID] then return nil end
     local learned = mine.learned[itemID]
     if SPECIAL[itemID] or (learned and learned.odds) then
-        local _, _, quality, itemLevel = C_Item.GetItemInfo(itemID)
+        local quality, itemLevel = Details(itemID)
         if not (quality and itemLevel) then return nil, true end
         -- Its own result, from a few of them: not for spending gold on yet
         if learned and learned.odds then return learned.odds, itemLevel, quality, learned.count < OWN_NEEDED end
@@ -104,7 +112,7 @@ function addon:ItemDisenchantOdds(itemID)
     end
     local _, _, _, equipLoc, _, classID = C_Item.GetItemInfoInstant(itemID)
     if (classID ~= 2 and classID ~= 4) or NOT_GEAR[equipLoc] then return nil end
-    local _, _, quality, itemLevel = C_Item.GetItemInfo(itemID)
+    local quality, itemLevel = Details(itemID)
     if not (quality and itemLevel) then return nil, true end
     local odds = addon:DisenchantOdds(learned and learned.level or itemLevel, quality, classID == 2)
     if not odds then return nil end

@@ -23,7 +23,8 @@ local addon = _G.Goldsmith or {}
 -- [recipeID] = { yellow, grey } }, skill = { [recipeID] = Forever's },
 -- extra = { [recipeID] = { vendor = { name, area, map, x, y }, need = what
 -- unlocks it } }, teach = { [recipeID] = the item that teaches it, when it
--- can go on the AH } }
+-- can go on the AH }, bop = { [recipeID] = the item, when it binds on
+-- pickup } }
 
 local EMPTY = { recipes = {}, items = {}, npcs = {}, quests = {} }
 -- Loaded the first time it's needed (LoadOnDemand), so it takes no memory
@@ -206,9 +207,41 @@ local function WhatsTraining()
     return type(d) == "table" and type(d.recipes) == "table" and type(d.sources) == "table" and d or nil
 end
 
+-- An NPC's side by name, "Alliance" or "Horde"; nil when it's neutral,
+-- unknown, or both sides have one of that name
+local npcSides
+function addon:NpcFaction(name)
+    if not npcSides then
+        npcSides = {}
+        local function Add(who, side)
+            side = side and (side:sub(1, 1) == "A" and "Alliance" or "Horde") or false
+            if not who then return end
+            if npcSides[who] ~= nil and npcSides[who] ~= side then side = false end
+            npcSides[who] = side
+        end
+        for _, npc in pairs(Data().npcs or {}) do Add(npc[1], npc[8]) end
+        local d = WhatsTraining()
+        for _, s in pairs(d and d.sources or {}) do
+            if s.kind == "npc" then Add(s.name, s.side) end
+        end
+    end
+    return name and npcSides[name] or nil
+end
+
+-- Dungeons and raids by area, as the map GetRealZoneText names: the game
+-- gave no name for Blackrock Depths' area, so a recipe sold there said
+-- "vendor in ?" (user's screen, 2026-12-28)
+local DUNGEON_MAP = {
+    [721] = 90, [796] = 189, [1477] = 109, [1581] = 36, [1583] = 229, [1584] = 230, [1585] = 230, [1977] = 309,
+    [2017] = 329, [2057] = 289, [2557] = 429, [2677] = 469, [2717] = 409, [3428] = 531, [3429] = 509, [3456] = 533,
+}
 local function AreaName(area)
     local name = area and C_Map.GetAreaInfo and C_Map.GetAreaInfo(area)
-    return name and name ~= "" and name or nil
+    if name and name ~= "" then return name end
+    local map = area and DUNGEON_MAP[area]
+    if not map then return nil end
+    name = GetRealZoneText and GetRealZoneText(map)
+    return name and name ~= "" and name or "a dungeon"
 end
 
 -- Yards to a spot on a zone map, huge when it's on another continent
@@ -450,6 +483,16 @@ function addon:RecipeWhereToLearn(tooltip, recipe, seenInGame)
         tooltip:AddLine("From What's Training.", 0.5, 0.5, 0.5, true)
     end
     return true
+end
+
+-- Whether the item that teaches it binds when picked up, so only the
+-- character who gets it can learn it (user, 2026-12-28: "it needs to show if
+-- a recipe is BoP or not"). nil when no item teaches it, or nobody knows.
+function addon:RecipeBinds(recipe)
+    local id = addon.isForever and recipe and recipe.recipeID
+    if not id then return nil end
+    if Data().bop and Data().bop[id] then return true end
+    if Data().teach and Data().teach[id] then return false end
 end
 
 -- What a recipe costs on the AH, and how many sold crafts pay for it (user,

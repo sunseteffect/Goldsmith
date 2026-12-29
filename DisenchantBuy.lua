@@ -22,6 +22,7 @@ function addon:DisenchantFlips(listings, bidOnly)
     local back, each = addon:Setting("disenchantReturn") or 0, addon:Setting("disenchantEach") or 0
     local out, materials = {}, {}
     for itemID, rows in pairs(listings) do
+        addon:Yield()
         local d = addon:DisenchantValue(itemID, nil, materials)
         if d and d.value > 0 and not d.unpriced and not d.unproven then
             -- limit: the most one may cost, also when buying down the row
@@ -30,7 +31,8 @@ function addon:DisenchantFlips(listings, bidOnly)
             for _, r in ipairs(rows) do
                 if r[1] < d.value and r[1] <= limit and not (bid and math.floor(r[1] + 0.5) == math.floor(bid + 0.5)) then
                     e = e or { itemID = itemID, sell = d.value, exit = "disenchant", detail = d, limit = limit,
-                        count = 0, cost = 0, gain = 0, low = r[1], key = r[3], variants = {} }
+                        count = 0, cost = 0, gain = 0, low = r[1], key = r[3], variants = {}, lots = {} }
+                    table.insert(e.lots, { r[1], r[2] })
                     e.count = e.count + r[2]
                     e.cost = e.cost + r[1] * r[2]
                     e.gain = e.gain + (d.value - r[1]) * r[2]

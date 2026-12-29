@@ -784,6 +784,8 @@ end
 -- vendors you've opened that have it
 local function WhereToLearn(tooltip, recipe)
     tooltip:AddLine(" ")
+    local binds = addon:RecipeBinds(recipe)
+    if binds ~= nil then Line(tooltip, "Recipe", binds and "Binds on pickup" or "Not bound", binds and "warning" or "text") end
     local sources = addon:GetRecipeSources(recipe)
     if #sources > 0 then
         tooltip:AddLine("Where to learn it", 1, 1, 1)
@@ -932,7 +934,7 @@ local function CraftTooltip(tooltip, item)
     -- Indented under the cost, shorter (user, 2026-12-26)
     Line(tooltip, "    Your latest crafts cost", yours and Money(yours) or "not crafted yet")
     if yours then
-        Why(tooltip, "What the ones you've made and still hold actually cost, from Goldsmith's record of your crafts. Profit on their sale uses this.")
+        Why(tooltip, "What the ones you made and still hold cost you, or your newest one if you hold none. Profit on their sale uses this.")
     end
     Line(tooltip, "Break-even AH price", Money(info.cost / (1 - AH_CUT)))
     Why(tooltip, "The lowest price that still covers the cost once the AH takes its 5% cut. The deposit isn't in it: you get that back when it sells, and lose it only if it expires.")
@@ -1911,7 +1913,7 @@ local function CheckMaterials(state, needs, crafts)
             table.insert(short, string.format("%d %s%s", per * crafts - have, MaterialName(itemID),
                 banked > 0 and string.format(" (%d in the bank)", banked)
                 or mail > 0 and string.format(" (%d in your mailbox)", mail)
-                or away > 0 and string.format(" (%d bought on %s, not mailed yet)", away, holder or "another character")
+                or away > 0 and string.format(addon.isForever and " (%d bought on %s, not mailed yet)" or " (%d still on %s)", away, holder or "another character")
                 or ""))
         end
         if possible == 0 then
@@ -4974,12 +4976,12 @@ local function Refresh(v, state)
             and "No craft matches. " .. (addon.char.name or "This character") .. " may not know it: untick Only " .. (addon.char.name or "me") .. ", or pick All professions at the top."
             or "No craft matches. Try All professions at the top, or open the profession that makes it so Goldsmith can load the recipe.")
     elseif show == "recommended" then
-        v.list:SetEmptyText("Nothing to recommend. Set Show to All crafts to see everything.")
+        v.list:SetEmptyText("Nothing to recommend. Click All crafts to see everything.")
     else
         v.list:SetEmptyText(ui.craftsOnlyMine
-            and "No crafts match. This character may not know these recipes: untick Only " .. (addon.char.name or "me") .. (addon.isForever and "" or ", pick All expansions at the top") .. ", or set Show to All crafts."
-            or (addon.isForever and "No crafts match. Set Show to All crafts, or pick All professions at the top."
-                or "No crafts match. Set Show to All crafts, or pick All expansions or All professions at the top."))
+            and "No crafts match. This character may not know these recipes: untick Only " .. (addon.char.name or "me") .. (addon.isForever and "" or ", pick All expansions at the top") .. ", or click All crafts."
+            or (addon.isForever and "No crafts match. Click All crafts, or pick All professions at the top."
+                or "No crafts match. Click All crafts, or pick All expansions or All professions at the top."))
     end
     v.list:SetItems(items)
     v.count:SetText(string.format("%d craft%s", #items, #items == 1 and "" or "s"))
@@ -4998,7 +5000,8 @@ local function Refresh(v, state)
         end
         -- What clicks do is in the window's click legend (Legend below)
         v.footnote:SetText((unlearnedMode
-            and (addon.isForever and "What you can learn now that makes gold. Search finds the rest."
+            and (addon.isForever and (ui.craftsCanLearn == true and "What you can learn now that makes gold. Search finds the rest."
+                    or "Recipes that make gold. Search finds the rest.")
                 or "Recipes you haven't learned, costed with your skill today.") or "")
             .. (partial and ((unlearnedMode and "   " or "") .. "+ some material costs unknown,  * profit is at most this") or ""))
     end

@@ -77,6 +77,23 @@ bench.Advance(2)
 bench.Equal("unknown plans: nothing new", #addon:GetRecipeSources(GoldsmithDB.unlearned[id]), 2)
 bench.CloseVendor()
 
+-- The other side's, seen on another character: not a place for you (user's
+-- screen, 2026-12-28: Orgrimmar for an Alliance character)
+local saved = GoldsmithDB.recipeSources[GoldsmithDB.unlearned[id].outputItemID]
+local mine = UnitFactionGroup("player")
+local theirs = mine == "Horde" and "Alliance" or "Horde"
+saved["Other|City"] = { kind = "vendor", npc = "Other", zone = "City", cost = 1, time = 1, faction = theirs }
+bench.Equal("other side's vendor: left out", #addon:GetRecipeSources(GoldsmithDB.unlearned[id]), 2)
+saved["Other|City"].faction = "Neutral"
+bench.Equal("a neutral one: listed", #addon:GetRecipeSources(GoldsmithDB.unlearned[id]), 3)
+saved["Other|City"].faction = nil
+bench.Equal("side not known: listed", #addon:GetRecipeSources(GoldsmithDB.unlearned[id]), 3)
+local byName = addon.NpcFaction
+addon.NpcFaction = function(_, name) return name == "Other" and theirs or nil end
+bench.Equal("saved without a side: by name", #addon:GetRecipeSources(GoldsmithDB.unlearned[id]), 2)
+addon.NpcFaction = byName
+saved["Other|City"] = nil
+
 -- Crafts, Not learned yet (searched, so it's listed whatever it earns)
 GoldsmithDB.ui2.craftsShow = "unlearned"
 GoldsmithDB.ui2.craftsOnlyMine, GoldsmithDB.ui2.profession = nil, "All"

@@ -30,6 +30,10 @@ local KINDS = {
     { key = "Gathered", label = "Gathered" },
     { key = "Opened", label = "Opened" },
 }
+-- Forever has no crafted boxes: its Opened rows are your disenchants
+local function KindLabel(kind)
+    return addon.isForever and kind.key == "Opened" and "Disenchants" or kind.label
+end
 local KIND_COLORS = { Sale = "profit", Purchase = "loss", Deposit = "warning", Craft = "line", Order = "muted",
                       Gathered = "gold", Opened = "gold" }
 
@@ -398,10 +402,9 @@ local function Create(parent)
     view.chips = {}
     local previous
     for _, kind in ipairs(KINDS) do
-        -- Forever has no crafting orders or crafted boxes; its Opened rows
-        -- are your disenchants
+        -- Forever has no crafting orders
         if not (addon.isForever and kind.key == "Order") then
-            local chip = Chip(parent, addon.isForever and kind.key == "Opened" and "Disenchants" or kind.label, function()
+            local chip = Chip(parent, KindLabel(kind), function()
                 ui.historyKind = kind.key
                 addon.RefreshWindow()
             end)
@@ -621,7 +624,7 @@ local function Filters(view)
     if ui.historyKind then
         for _, kind in ipairs(KINDS) do
             if kind.key == ui.historyKind then
-                table.insert(list, { label = kind.label, clear = function() ui.historyKind = nil end })
+                table.insert(list, { label = KindLabel(kind), clear = function() ui.historyKind = nil end })
             end
         end
     end

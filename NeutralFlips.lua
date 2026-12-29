@@ -67,6 +67,7 @@ function addon:NeutralFlips(listings, bidOnly)
     local minimum = addon:Setting("flipMin") or 0
     local out = {}
     for itemID, rows in pairs(listings) do
+        addon:Yield()
         local a, b = here.prices[itemID], home.prices[itemID]
         if a and b and a[1] and b[2] and (b[3] or 0) >= QTY_MIN and not (bidOnly and bidOnly[itemID]) then
             local listed = math.min(b[1] or b[2], b[2])

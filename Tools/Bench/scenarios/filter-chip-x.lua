@@ -22,6 +22,15 @@ bench.Advance(3)
 bench.Equal("History: click clears", ui.historyKind, nil)
 bench.Check("History: chip gone", not chip:IsShown())
 
+-- Forever's Opened is called Disenchants there too (user's screen,
+-- 2026-12-28: "Filtered: Opened")
+local forever = addon.isForever
+ui.historyKind, addon.isForever = "Opened", true
+addon.RefreshWindow()
+bench.Advance(3)
+bench.Equal("Forever: Disenchants", chip.label:GetText(), "Filtered: Disenchants")
+ui.historyKind, addon.isForever = nil, forever
+
 -- A long label on Crafts: cut short, the x stays
 ui.craftsOnlyMine = true
 addon:ShowTab("crafts")

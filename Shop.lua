@@ -554,6 +554,12 @@ local function TrackMail()
         -- until now, so this is where it starts
         if e.last and count > e.last then e.quantity = e.quantity - (count - e.last) end
         e.last = count
+        -- All here: what's set aside for others is in your bags now (OnTheWay)
+        if e.quantity <= 0 then
+            for _, held in pairs(GoldsmithDB.boughtFor or {}) do
+                if held[itemID] and held[itemID].holder == addon.charKey then held[itemID].arrived = time() end
+            end
+        end
         if e.quantity <= 0 or time() - e.time > MAIL_DAYS * 86400 then book[itemID] = nil end
     end
 end
@@ -666,32 +672,90 @@ end
 -- GoldsmithDB.boughtFor[crafter][itemID] = { quantity, holder, time }.
 -- The crafter's plans count it as theirs; the holder's own plans leave it
 -- alone (its bags and mail count it, ReservedCount takes it off). Dropped
--- once mailed (the SendMail hook above), after ON_THE_WAY_DAYS, or when
--- the crafter's queue is empty.
+-- once mailed (the SendMail hook above) or put in the warband bank
+-- (TrackWarband), after ON_THE_WAY_DAYS, or when the crafter's queue is
+-- empty. Never more than the holder still has, once it's out of their mail.
+-- Only mailing cleared it: a player's herbs, moved another way or used up,
+-- stayed "bought on X, not mailed yet" and were counted as there
+-- (JestersMox, CurseForge, 2026-12-28).
 local ON_THE_WAY_DAYS = 7
+
+-- How many the holder still has in bags and bank, or nil when that isn't
+-- sure: some may be in their mailbox, or they weren't counted since. Unsure
+-- keeps it set aside: buying it twice is worse than an old note.
+local function HolderHas(e, itemID)
+    local mail = GoldsmithDB.inMail and GoldsmithDB.inMail[e.holder]
+    if mail and mail[itemID] then return nil end
+    -- No longer in the mail book: it arrived, or the book forgot it (MAIL_DAYS)
+    if not e.arrived and time() - e.time > MAIL_DAYS * 86400 then return nil end
+    if e.holder == addon.charKey then return C_Item.GetItemCount(itemID, true, false, true, false) or 0 end
+    local c = GoldsmithDB.characters[e.holder]
+    if not (c and c.stock and c.stockTime and c.stockTime >= (e.arrived or e.time)) then return nil end
+    return c.stock[itemID] or 0
+end
 
 local function OnTheWay(crafter, itemID)
     local book = GoldsmithDB.boughtFor and GoldsmithDB.boughtFor[crafter]
     local e = book and book[itemID]
     if not e or e.quantity <= 0 then return nil end
     if time() - e.time > ON_THE_WAY_DAYS * 86400 or #addon:GetQueue(crafter) == 0 then return nil end
-    return e
+    local has = HolderHas(e, itemID)
+    local n = has and math.min(e.quantity, has) or e.quantity
+    if n <= 0 then return nil end
+    return e, n
+end
+
+-- Put in the warband bank here: delivered, their plan counts it there. The
+-- bags and the warband bank may be updated a moment apart.
+local moved = {} -- [itemID] = { own, warband, out, came, at }, this session
+local function TrackWarband()
+    local mine = {}
+    for crafter, book in pairs(GoldsmithDB.boughtFor or {}) do
+        for itemID, e in pairs(book) do
+            if e.holder == addon.charKey and e.quantity > 0 then
+                mine[itemID] = mine[itemID] or {}
+                table.insert(mine[itemID], crafter)
+            end
+        end
+    end
+    for itemID, crafters in pairs(mine) do
+        local own = C_Item.GetItemCount(itemID, true, false, true, false) or 0
+        local warband = (C_Item.GetItemCount(itemID, true, false, true, true) or 0) - own
+        local m = moved[itemID]
+        if not m then
+            moved[itemID] = { own = own, warband = warband, out = 0, came = 0, at = 0 }
+        else
+            if GetTime() - m.at > 3 then m.out, m.came = 0, 0 end
+            if own ~= m.own or warband ~= m.warband then m.at = GetTime() end
+            m.out, m.came = m.out + math.max(m.own - own, 0), m.came + math.max(warband - m.warband, 0)
+            m.own, m.warband = own, warband
+            local n = math.min(m.out, m.came)
+            m.out, m.came = m.out - n, m.came - n
+            table.sort(crafters)
+            for _, crafter in ipairs(crafters) do
+                local e = GoldsmithDB.boughtFor[crafter][itemID]
+                local take = math.min(n, e.quantity)
+                e.quantity, n = e.quantity - take, n - take
+                if e.quantity <= 0 then GoldsmithDB.boughtFor[crafter][itemID] = nil end
+            end
+        end
+    end
 end
 
 -- For the crafter: how many are on the way, and who holds them
 function addon:OnTheWayFor(crafter, itemID)
-    local e = OnTheWay(crafter, itemID)
+    local e, count = OnTheWay(crafter, itemID)
     if not e then return 0 end
     local c = GoldsmithDB.characters[e.holder]
-    return e.quantity, c and c.name or e.holder
+    return count, c and c.name or e.holder
 end
 
 -- For the holder: how many of their own are set aside for others
 function addon:ReservedCount(itemID)
     local n = 0
     for crafter in pairs(GoldsmithDB.boughtFor or {}) do
-        local e = OnTheWay(crafter, itemID)
-        if e and e.holder == addon.charKey then n = n + e.quantity end
+        local e, count = OnTheWay(crafter, itemID)
+        if e and e.holder == addon.charKey then n = n + count end
     end
     return n
 end
@@ -703,8 +767,9 @@ local function BoughtFor(crafter, itemID, quantity)
     -- The name kept too: right after a /reload the game hasn't loaded it,
     -- and the mailbox said "40 item 243599" (user, 2026-10-24)
     local name = C_Item.GetItemNameByID(itemID)
-    if OnTheWay(crafter, itemID) and book[itemID].holder == addon.charKey then
-        book[itemID].quantity, book[itemID].time = book[itemID].quantity + quantity, time()
+    local e, count = OnTheWay(crafter, itemID)
+    if e and e.holder == addon.charKey then
+        e.quantity, e.time, e.arrived = count + quantity, time(), nil
         book[itemID].name = book[itemID].name or name
     else
         book[itemID] = { quantity = quantity, holder = addon.charKey, time = time(), name = name }
@@ -746,8 +811,8 @@ function addon:MailJobs()
     end
     for crafter in pairs(GoldsmithDB.boughtFor or {}) do
         for itemID in pairs(GoldsmithDB.boughtFor[crafter]) do
-            local e = OnTheWay(crafter, itemID)
-            if e and e.holder == addon.charKey then Add(crafter, itemID, e.quantity, true, e.name) end
+            local e, count = OnTheWay(crafter, itemID)
+            if e and e.holder == addon.charKey then Add(crafter, itemID, count, true, e.name) end
         end
     end
     -- Yours, beyond what's set aside for others and already listed
@@ -793,11 +858,11 @@ local function ToMail()
     for crafter in pairs(GoldsmithDB.boughtFor or {}) do
         local items = {}
         for itemID in pairs(GoldsmithDB.boughtFor[crafter]) do
-            local e = OnTheWay(crafter, itemID)
+            local e, count = OnTheWay(crafter, itemID)
             if e and e.holder == addon.charKey then
                 local name = C_Item.GetItemNameByID(itemID) or e.name
                 if not name then C_Item.RequestLoadItemDataByID(itemID) end
-                table.insert(items, { e.quantity, name or ("item " .. itemID) })
+                table.insert(items, { count, name or ("item " .. itemID) })
             end
         end
         if #items > 0 then
@@ -1561,6 +1626,7 @@ events:SetScript("OnEvent", function(_, event, unit, total)
         Update()
     elseif event == "BAG_UPDATE_DELAYED" then
         TrackMail()
+        TrackWarband()
         if ahOpen and not (quote or asking or buying) then UpdateSoon() end
     elseif event == "ITEM_KEY_ITEM_INFO_RECEIVED" then
         -- The AH details the clicked item's listings waited for
@@ -1571,9 +1637,15 @@ events:SetScript("OnEvent", function(_, event, unit, total)
     elseif event == "GET_ITEM_INFO_RECEIVED" then
         -- Item details arriving can change the plan (a finishing reagent's,
         -- above): planned again once they settle, while nothing's under way
-        if ahOpen and not (quote or asking or buying) then RefreshSoon() end
+        -- (not for each of the thousands the buy list asks for after a scan:
+        -- once after, ShopItemsLoaded)
+        if ahOpen and not (quote or asking or buying) and not addon:FlipsAskedFor(unit) then RefreshSoon() end
     end
 end)
+
+function addon:ShopItemsLoaded()
+    if ahOpen and not (quote or asking or buying) then RefreshSoon() end
+end
 
 -- A price kept too long is let go: the next click asks again. No answer
 -- to a price request or a purchase: give up, so the button never sticks

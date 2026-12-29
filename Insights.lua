@@ -461,6 +461,59 @@ function addon:GetSellNow()
     return list
 end
 
+-- To post: what you crafted that's in this character's bags and sells above
+-- break-even today, for Do this next (user, 2026-12-28: "a to do item to
+-- finish selling stuff you already crafted to sell"; a player crafts from
+-- the queue and forgets what they made). Posting any of it takes it off:
+-- 20 of 64 is usually on purpose. Back once none are listed, as Sell now,
+-- or when more is crafted after the post. What Sell now names is left to
+-- it. Gear counts, but only at a price something backs (PriceConfirmed).
+-- Returns { { itemID, name, count, price, breakEven, gain } }, most gold first.
+function addon:PostKey(itemID) return "post:" .. itemID end
+
+local function CraftedSince(itemID, name)
+    local posted = 0
+    for _, e in ipairs(addon.ledger:getAll()) do
+        if e.type == "COST" and e.kind == "DEPOSIT" and e.item == name then posted = math.max(posted, e.timestamp or 0) end
+    end
+    if posted == 0 then return false end
+    for _, lot in ipairs(GoldsmithDB.craftLots[itemID] or {}) do
+        if (lot.time or 0) > posted then return true end
+    end
+    return false
+end
+
+function addon:GetToPost()
+    local list, named = {}, {}
+    for _, s in ipairs(addon:GetSellNow()) do named[s.itemID] = true end
+    local posted, materials = PostedLately(), addon:GetTrackedMaterials()
+    for _, item in ipairs(addon:GetStockValue("All").items) do
+        addon:Yield()
+        local itemID, name = item.itemID, item.name
+        -- heldSince: only on what you crafted to sell (IsForSale)
+        if item.heldSince and not named[itemID] and not addon:IsSnoozed(addon:PostKey(itemID)) then
+            local worn = C_Item.IsEquippedItem and C_Item.IsEquippedItem(itemID) and 1 or 0
+            local count = (C_Item.GetItemCount(itemID) or 0) - worn
+            local selling = count > 0 and (posted[name] or ListedNow(itemID)) and not CraftedSince(itemID, name)
+            local price = count > 0 and not selling and addon:GetSellNowPrice(itemID)
+            if price and Wearable(itemID) and not addon:PriceConfirmed(itemID, name, select(2, addon:GetAHPriceInfo(itemID))) then
+                price = nil
+            end
+            local cost, source = HeldCost({ itemID = itemID, name = name, count = count }, materials)
+            if price and cost and cost > 0 and (source == "crafted" or source == "paid") then
+                local each = price * (1 - AH_CUT) - cost
+                -- Worth a to-do at (Settings): 2 Basic Campfire Kits, +50c, weren't
+                if each >= cost * SELL_NOW_MIN and each * count >= (addon:Setting("minLine") or 0) * 10000 then
+                    table.insert(list, { itemID = itemID, name = name, count = count, price = price,
+                        breakEven = cost / (1 - AH_CUT), gain = each * count })
+                end
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a.gain > b.gain end)
+    return list
+end
+
 -- /gsm sellnow (dev tools): each held item, its price and break-even, and
 -- why Sell now did or didn't name it (2026-10-27: no line after a scan,
 -- and the bench's prices weren't the game's)

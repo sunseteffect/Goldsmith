@@ -717,6 +717,38 @@ local function SellAction()
     }
 end
 
+-- Crafted, in your bags and not posted yet (GetToPost, Insights.lua)
+local function PostAction()
+    local list = addon:GetToPost()
+    if #list == 0 then return nil end
+    local parts, items = {}, {}
+    for i, s in ipairs(list) do
+        if i <= 2 then table.insert(parts, string.format("%s x%d", ItemText(s.itemID, s.name), s.count)) end
+        -- Not this has its own key: hiding it here mustn't hide crafting it
+        if i <= 8 then table.insert(items, { itemID = addon:PostKey(s.itemID), name = s.name }) end
+    end
+    if #list > 2 then table.insert(parts, string.format("and %d more", #list - 2)) end
+    return {
+        items = items,
+        title = #list == 1 and "Post 1 craft at the AH" or string.format("Post %d crafts at the AH", #list),
+        detail = table.concat(parts, "   "),
+        tooltip = function(tooltip)
+            tooltip:AddLine("Post at the AH", 1, 1, 1)
+            addon:Explain(tooltip, "Things you crafted, in your bags, that sell above break-even today. Post any of one and it goes away. It's back when none are listed and you still have some.",
+                0.6, 0.6, 0.6, true)
+            for i = 1, math.min(#list, 8) do
+                local s = list[i]
+                tooltip:AddDoubleLine(string.format("%s x%d", ItemText(s.itemID, s.name), s.count),
+                    string.format("%s (break-even %s)  %s", Money(s.price), Money(s.breakEven), Signed(s.gain)),
+                    0.9, 0.9, 0.9, 0.37, 0.81, 0.48)
+            end
+            if #list > 8 then tooltip:AddLine(string.format("and %d more", #list - 8), 0.6, 0.6, 0.6) end
+            addon:ClickHint(tooltip, "Click for the first one's page.")
+        end,
+        onClick = function() addon:OpenItem(list[1].name, list[1].itemID) end,
+    }
+end
+
 -- How far below usual counts as cheap is a setting (dealPercent)
 local function DealsAction(prof)
     local deals, earliest, minDays = addon:GetDeals(prof)
@@ -802,6 +834,7 @@ local function DealsAction(prof)
                 table.insert(rows, { left = ItemText(d.itemID, d.name), 0.9, 0.9, 0.9, cells = cells })
             end
             UI.TooltipTable(tooltip, "Cheap materials today", columns, rows)
+            tooltip:AddLine(" ")
             addon:Explain(tooltip, string.format("%d%% or more below their usual price (Settings > Cheap materials)%s. You use: a week, from your crafts.",
                 addon:Setting("dealPercent"), buys and ", only ones your crafts used in the last 30 days" or ""), 0.6, 0.6, 0.6, true)
             addon:ClickHint(tooltip, "Click to see them on the Items tab.")
@@ -1570,13 +1603,17 @@ local function Refresh(view, state)
         end
         addon:MarkSuggested(items)
     end
-    view.followed:Update(inSetup)
-    -- Order: concentration, cooldowns, best crafts, sell now, disenchant, salvage,
+    -- What's left beside the title, less the "1 hidden" button when it shows
+    view.followed:Update(inSetup, view.actionsPanel:GetWidth() - 26 - view.actionsTitle:GetStringWidth()
+        - (view.hidden:IsShown() and 100 or 16))
+    -- Order: concentration, cooldowns, best crafts, sell now, post, disenchant, salvage,
     -- cheap materials; the last ones are left out when they don't fit.
     -- Sell now before salvage: a price over break-even may not last a day
     -- (Light's Potential, user 2026-10-27)
     local sellAction = SellAction()
     if sellAction then table.insert(list, sellAction) end
+    local postAction = PostAction()
+    if postAction then table.insert(list, postAction) end
     local disenchantAction = addon.isForever and DisenchantAction()
     if disenchantAction then table.insert(list, disenchantAction) end
     local salvageAction = SalvageAction(prof)

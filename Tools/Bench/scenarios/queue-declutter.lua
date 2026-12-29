@@ -41,5 +41,25 @@ if row then
     lines = {}
     row:GetScript("OnEnter")(row)
     bench.Has("multicraft: Crafts line", table.concat(lines, "\n"), "about " .. string.format("%.1f", plan.crafts + 0.4) .. " made", true)
+    -- What to buy, by where (user, 2026-12-28: the vendor's was missing)
+    plan.buyAH = { { name = "Test Leather", quantity = 24 }, { name = "Test Oil", quantity = 3, neutral = true } }
+    plan.buyVendor = { { name = "Test Dye", quantity = 2 } }
+    local function Hover()
+        lines = {}
+        row:GetScript("OnEnter")(row)
+        return table.concat(lines, "\n")
+    end
+    text = Hover()
+    bench.Has("the AH's", text, "Buy on the AH:\n    Test Leather x24", true)
+    bench.Has("the neutral AH's", text, "Buy at the neutral AH:\n    Test Oil x3", true)
+    bench.Has("the vendor's", text, "Buy from a vendor:\n    Test Dye x2", true)
+    bench.HasNot("first row: nothing above it", text, "crafts above it", true)
+    table.insert(view.q.rows, 1, { entry = {} })
+    text = Hover()
+    bench.Has("a craft above it: says so once", text, "Buy on the AH (after the crafts above it):", true)
+    bench.HasNot("not on the vendor's too", text, "Buy from a vendor (after", true)
+    table.remove(view.q.rows, 1)
+    plan.buyAH = {}
+    bench.HasNot("no AH part without any", Hover(), "Buy on the AH", true)
 end
 bench.Done()

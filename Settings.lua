@@ -396,7 +396,7 @@ function addon:SetIgnored(itemID, name, ignored)
     GoldsmithDB.ignored[itemID] = ignored and { name = name, time = time() } or nil
     if ignored then
         print("|cFF00FF00[Goldsmith]|r Ignoring " .. (name or "that item")
-            .. ". To undo: right-click it on Crafts (tick Show ignored in the Show menu), or Settings > Ignored crafts.")
+            .. ". To undo: right-click it on Crafts (tick Show ignored), or Settings > Ignored crafts.")
     else
         print("|cFF00FF00[Goldsmith]|r No longer ignoring " .. (name or "that item") .. ".")
     end
@@ -601,7 +601,10 @@ function addon:FollowedLabel(parent)
         addon:Explain(tooltip, "Expected: the AH price when you crafted it, after the AH cut, minus the craft cost.")
         addon:Explain(tooltip, "Counted for crafts from Oct 11, 2026 on.")
     end, "ANCHOR_BOTTOM")
-    function label:Update(hide)
+    -- room: the width there is. Too long for it, the word goes and the
+    -- amount stays; still too long, nothing shows (the "1 hidden" button
+    -- covered the amount on the Overview; user, 2026-12-28)
+    function label:Update(hide, room)
         local f = addon:GetFollowedSummary(7)
         self.data = f
         self:SetShown(not hide and f.crafted > 0)
@@ -609,8 +612,11 @@ function addon:FollowedLabel(parent)
         if f.sold == 0 then
             self.text:SetText(string.format("followed: %d made, 0 sold", math.floor(f.crafted + 0.5)))
         else
-            self.text:SetText("followed: " .. addon:Colorize(Signed(f.profit), addon:MoneyColor(f.profit)))
+            local amount = addon:Colorize(Signed(f.profit), addon:MoneyColor(f.profit))
+            self.text:SetText("followed: " .. amount)
+            if room and self.text:GetStringWidth() > room then self.text:SetText(amount) end
         end
+        if room and self.text:GetStringWidth() > room then self:Hide() end
         self:SetWidth(math.max(self.text:GetStringWidth(), 1))
     end
     label:Hide()
@@ -969,7 +975,10 @@ local HELP = {
     },
     export = {
         "Export to a spreadsheet",
-        "Opens a box with every sale, purchase and deposit as text. Press Ctrl+C, then paste it into Excel or Google Sheets. All in one column in Excel? Select column A, then Data > Text to Columns > Delimited > Comma.",
+        "Opens a box with every sale, purchase and deposit as text. Pick dates under the button for only those.",
+        "Press Ctrl+C, then paste it into Excel or Google Sheets.",
+        "All in one column in Excel?",
+        "Select column A, then Data > Text to Columns > Delimited > Comma.",
         "Date, type, item, quantity, gold, cost, profit, profession and character. Gold as a number: 1.5 is 1g 50s.",
     },
     keepDays = {
@@ -1009,7 +1018,7 @@ local HELP = {
     ignored = {
         "Ignored crafts",
         "Crafts you've told Goldsmith to ignore: they're never suggested in Do this next and are hidden on the Crafts tab.",
-        "Turn one off to stop ignoring it. To ignore a craft, right-click it on the Crafts tab. Tick Show ignored in the Crafts tab's Show menu to see ignored crafts there.",
+        "Turn one off to stop ignoring it. To ignore a craft, right-click it on the Crafts tab. Tick Show ignored there to see ignored crafts.",
     },
     coinIcons = {
         "Coin icons",
@@ -1677,8 +1686,18 @@ function addon:CreateSettingsPanel(parent)
         end
     end)
     function rows.keepDays:Update() self.control:SetLabel(ButtonLabel(CHOICES.keepDays, addon:Setting("keepDays"))) end
-    rows.export = Row(content, "export", "Export to a spreadsheet", "Every sale, purchase and deposit, as text to copy.")
-    PlaceControl(rows.export, UI.Button(rows.export, "Export", CONTROL_WIDTH, 24, function() addon:ShowExport() end), "export")
+    rows.export = Row(content, "export", "Export to a spreadsheet", "Every sale, purchase and deposit, or only the dates you pick.")
+    -- The dates under the button, History's picker (user, 2026-12-28)
+    local exportDates = UI.DateRange(rows.export, function() end)
+    PlaceControl(rows.export, UI.Button(rows.export, "Export", CONTROL_WIDTH, 24, function() addon:ShowExport(exportDates:GetRange()) end), "export")
+    rows.export.height = ROW_HEIGHT + 30
+    rows.export:SetHeight(rows.export.height)
+    rows.export.control:ClearAllPoints()
+    rows.export.control:SetPoint("TOPRIGHT", -14, -17)
+    exportDates:SetPoint("TOPRIGHT", rows.export.control, "BOTTOMRIGHT", 0, -7)
+    -- Settings is a DIALOG too: over whatever is under it
+    exportDates.calendar:SetFrameStrata("FULLSCREEN")
+    rows.export.dates = exportDates
     function rows.export:Update() end
 
     -- Price source only matters with both price addons installed. Asked
@@ -1980,7 +1999,7 @@ function addon:CreateSettingsPanel(parent)
                         h.label:SetText(p.label)
                         h.label:SetTextColor(addon:Color("gold"))
                         Place(h, 22, 4)
-                        for _, key in ipairs(found) do Place(rows[key], ROW_HEIGHT) end
+                        for _, key in ipairs(found) do Place(rows[key], rows[key].height or ROW_HEIGHT) end
                         pageY = pageY - 10
                     end
                 end
@@ -2035,7 +2054,7 @@ function addon:CreateSettingsPanel(parent)
             end
         else
             for _, key in ipairs(page.rows) do
-                if Applies(key) then Place(rows[key], ROW_HEIGHT) end
+                if Applies(key) then Place(rows[key], rows[key].height or ROW_HEIGHT) end
             end
         end
         area:SetContentHeight(-pageY, keepPlace)
@@ -2098,7 +2117,7 @@ local HELP_SECTIONS = {
         addon:Colorize("Queue", "text") .. ": crafts lined up to make, with one shopping list and a button that does the next step. A material several crafts need is made for all of them at once. One only another of your characters can make goes on their queue, and the mailbox panel sends it over.",
         addon:Colorize("Items", "text") .. ": any item's page (Craft it into: every recipe that uses it, with its profit), In stock for everything you hold (what Gold in stock on the Overview counts), Cheap materials (right-click one to stock up), and the Held board with what sells above break-even now first.",
         addon:Colorize("History", "text") .. ": every sale, purchase, deposit, craft, order, gathering and box opened. Crafts stay 90 days. Search by item, pick a day or a range of dates beside it, and right-click an entry to fix it.",
-        addon:Colorize("Stats", "text") .. ": lifetime stats and your Goldsmith title; Share in chat to brag.",
+        addon:Colorize("Stats", "text") .. ": lifetime stats and your Goldsmith title.",
       }) },
     { "Getting to the AH and the mailbox",
       "Hold Alt and Goldsmith fades almost away: clicks go through it, so you can click the auctioneer or the mailbox behind it without moving the window. Let go and it's back. Pick another key in Settings > Keys. The game's Interact key works too: turn on Options > Gameplay > Controls > Enable Interact Key, bind Interact with Target in Keybindings, and press it beside the auctioneer or a mailbox." },
@@ -2111,7 +2130,7 @@ local HELP_SECTIONS = {
     { "Hovers and clicks",
       "Click ? at the top right, then any part of the window, to see what it's for. Hovers show the numbers. Hold Ctrl over one to see what each number means, how it's worked out and what clicking does; let go and they're gone. The line along the bottom of the window says what clicking, right-clicking and shift-clicking do on the screen you're on. A gold Filtered button means something is hiding part of the list: click it to see everything." },
     { "When a suggestion isn't for you",
-      "The x on a Do this next card, or right-clicking a to-do on Characters, hides a suggestion for a day; it comes back after that if it's still a good bet, and the \"hidden\" button brings it back sooner. To hide something for good, right-click it on Crafts and pick Ignore; to undo that, turn it off in Settings > Ignored crafts, or tick Show ignored in the Crafts Show menu and right-click it. Deleted something in History by mistake? It stays greyed in the list until you leave History: click it to undo. Too many small suggestions? Settings > Worth a to-do at sets the least gold a batch must make. Holding something you use yourself, like potions? Right-click it on the Items tab's Held board and pick Keeping these: it's left out of what you hold for sale; undo in Settings > Kept for yourself." },
+      "The x on a Do this next card, or right-clicking a to-do on Characters, hides a suggestion for a day; it comes back after that if it's still a good bet, and the \"hidden\" button brings it back sooner. To hide something for good, right-click it on Crafts and pick Ignore; to undo that, turn it off in Settings > Ignored crafts, or tick Show ignored on Crafts and right-click it. Deleted something in History by mistake? It stays greyed in the list until you leave History: click it to undo. Too many small suggestions? Settings > Worth a to-do at sets the least gold a batch must make. Holding something you use yourself, like potions? Right-click it on the Items tab's Held board and pick Keeping these: it's left out of what you hold for sale; undo in Settings > Kept for yourself." },
     { "Item tooltips",
       "Show your cost, profit and break-even price. Hold Shift for each material's cost. Settings > Item tooltips makes them shorter or turns them off." },
     { "Using Auctionator?",

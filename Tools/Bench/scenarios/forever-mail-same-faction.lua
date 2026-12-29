@@ -18,6 +18,7 @@ db.boughtFor = { [MYST] = { [AZEROOT] = { quantity = 5, holder = MADD, time = os
 db.characters[MYST].faction = "Alliance"
 UnitFactionGroup = function(u) if u == "player" then return "Alliance" end end
 local addon = bench.Login("Maddoxynn", { db = db })
+bench.SetBags({ [AZEROOT] = 5 }) -- held, or there would be nothing to mail
 
 local function MailTo(name)
     for _, job in ipairs(addon:MailJobs()) do

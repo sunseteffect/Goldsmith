@@ -379,16 +379,18 @@ local function Finish(prices, auctions, method)
     if neutral then
         scan.neutral = true
         GoldsmithDB.neutralScan = scan
+        local books, lots = method == "full" and run.books or run.results, run.lots
         run, timing = nil, nil
         addon:Notify("info", "Goldsmith scan: %s items priced at the neutral AH, kept apart from your prices.",
             BreakUpLargeNumbers(items))
         if addon.isForever then
-            C_Timer.After(0.5, function() if addon.FindVendorFlips then addon:FindVendorFlips(method) end end)
+            C_Timer.After(0, function() addon:FindVendorFlips(method, books, lots) end)
         end
         UpdatePanel()
         return
     end
     local previous = GoldsmithDB.ownScan
+    local books, lots = method == "full" and run.books or run.results, run.lots
     GoldsmithDB.ownScan = scan
     if addon.isForever and run.keys then AskKeyNames(scan, run.keys, previous) end
     -- How many pages it took, for the next page scan's percent; only from
@@ -402,7 +404,7 @@ local function Finish(prices, auctions, method)
     -- Buy to vendor (below): Forever only for now; retail's 350,000
     -- listings would need the chunked tally and a look at what it finds
     if addon.isForever then
-        C_Timer.After(0.5, function() if addon.FindVendorFlips then addon:FindVendorFlips(method) end end)
+        C_Timer.After(0, function() addon:FindVendorFlips(method, books, lots) end)
     end
     UpdatePanel()
     -- One part a frame, so the end of a scan doesn't freeze the game. The
@@ -525,6 +527,13 @@ local function ReadFullScan()
                 local unit = buyout / count
                 local book = books[itemID]
                 if not book then book = {}; books[itemID] = book end
+                -- Several listings at one price: how many (FitGold)
+                if book[unit] and addon.isForever then
+                    run.lots = run.lots or {}
+                    local same = run.lots[itemID]
+                    if not same then same = {}; run.lots[itemID] = same end
+                    same[unit] = (same[unit] or 1) + 1
+                end
                 book[unit] = (book[unit] or 0) + count
             end
             if n % CHECK_EVERY == 0 and debugprofilestop() - started > FRAME_MS then
@@ -536,14 +545,57 @@ local function ReadFullScan()
         i = stop
         run.progress = 0.5 * i / num
         UpdatePanel()
-        if i < num then C_Timer.After(0, Step) else PriceBooks(books, num) end
+        if i < num then C_Timer.After(0, Step) else run.books = addon.isForever and books or nil PriceBooks(books, num) end
     end
     Step()
+end
+
+-- The slowest frames in the seconds after a scan, and which addons took
+-- the time (the game's own meter), to place a lag instead of guessing:
+-- GoldsmithDB.frameWatch
+local WATCH_SECONDS, WATCH_SLOW, WATCH_KEEP = 20, 50, 40
+local watcher
+function addon:WatchFrames(what)
+    local p, metric = C_AddOnProfiler, Enum and Enum.AddOnProfilerMetric and Enum.AddOnProfilerMetric.LastTime
+    if not addon.isForever then return end
+    local log = { what = what, time = time(), slow = {}, frames = 0 }
+    GoldsmithDB.frameWatch = log
+    local started, last = GetTime(), debugprofilestop()
+    local events = 0
+    watcher = watcher or CreateFrame("Frame")
+    watcher:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+    watcher:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+    watcher:SetScript("OnEvent", function() events = events + 1 end)
+    watcher:SetScript("OnUpdate", function(self)
+        local now = debugprofilestop()
+        local ms = now - last
+        last = now
+        log.frames = log.frames + 1
+        if ms >= WATCH_SLOW and #log.slow < WATCH_KEEP then
+            local entry = { at = math.floor((GetTime() - started) * 10) / 10, ms = math.floor(ms), items = events }
+            if p and metric then
+                local ok, all = pcall(p.GetOverallMetric, metric)
+                entry.addons = ok and type(all) == "number" and math.floor(all) or nil
+                for i = 1, C_AddOns.GetNumAddOns() do
+                    local name = C_AddOns.GetAddOnInfo(i)
+                    local okA, took = pcall(p.GetAddOnMetric, name, metric)
+                    if okA and type(took) == "number" and took >= 5 then entry[name] = math.floor(took) end
+                end
+            end
+            table.insert(log.slow, entry)
+        end
+        events = 0
+        if GetTime() - started > WATCH_SECONDS then
+            self:UnregisterAllEvents()
+            self:SetScript("OnUpdate", nil)
+        end
+    end)
 end
 
 -- Page by page
 
 local function FinishPages()
+    addon:WatchFrames("scan")
     local started = debugprofilestop()
     local ok, results = pcall(C_AuctionHouse.GetBrowseResults)
     local prices = {}
@@ -590,6 +642,8 @@ local function FinishPages()
     end
     timing = {}
     Timed("pricing", started)
+    -- For the buy list: reading them again took another 0.1 seconds
+    if addon.isForever and run and ok and type(results) == "table" then run.results = results end
     Finish(prices, #(ok and type(results) == "table" and results or {}), "pages")
 end
 
@@ -1059,6 +1113,7 @@ addon.UpdateScanPanel = function() UpdatePanel() end
 local FLIP_ROWS = 8
 local FLIP_ROW_HEIGHT = 18
 local flipList = {}
+local flipDear = 0 -- how many rows cost more than you have
 local flipMethod
 local flipListings
 local ShowFlips
@@ -1066,11 +1121,39 @@ local ShowFlips
 -- is mostly gone items (user, 2026-11-05: "5min may even be too long")
 local FLIP_FRESH = 300
 local flipTime
+local flipRun -- the list being worked out after a scan; nil when it's done
+-- Item details still coming in for it (LoadDetails): { ids, at, out (itemID ->
+-- when asked), asked, left }; nil when they're all in
+local learning
+
+-- What a vendor pays for an item, its quality and level: the game's, else
+-- as last seen, nil when neither has it. The game forgets items between
+-- sessions, and asking for a scan's ~7,500 again took 11 of the 12 seconds
+-- the list needed, lagging all the while (user, 2026-12-28). Kept as one
+-- number each: price, level, quality.
+function addon:SeenItem(itemID)
+    local cached = C_Item.IsItemDataCachedByID
+    -- Yours, else what ships with Goldsmith (ItemsForever.lua)
+    local known = GoldsmithDB.seenItems and GoldsmithDB.seenItems[itemID]
+        or addon.isForever and addon:ShippedItems()[itemID] or nil
+    if not cached or cached(itemID) then
+        local name, _, quality, level, _, _, _, _, _, _, sell = C_Item.GetItemInfo(itemID)
+        if name and sell and quality and level then
+            if addon.isForever then
+                local now = sell * 100000 + math.min(math.floor(level), 9999) * 10 + math.min(quality, 9)
+                if now ~= known then
+                    GoldsmithDB.seenItems = GoldsmithDB.seenItems or {}
+                    GoldsmithDB.seenItems[itemID] = now
+                end
+            end
+            return sell, quality, level
+        end
+    end
+    if known then return math.floor(known / 100000), known % 10, math.floor(known % 100000 / 10) end
+end
 
 local function SellPrice(itemID)
-    local sell = select(11, C_Item.GetItemInfo(itemID))
-    if sell == nil and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(itemID) end
-    return sell
+    return (addon:SeenItem(itemID))
 end
 
 local function SearchItem(itemID)
@@ -1126,7 +1209,33 @@ end
 -- nothing for a vendor
 local FLIP_TAGS = { disenchant = "|cff9d7bffDE|r ", ah = "|cff4fc3f7AH|r " }
 
-local function FlipName(e) return C_Item.GetItemNameByID(e.itemID) or ("item " .. e.itemID) end
+-- Gear the game hasn't loaded: the scan's name for it, else asked for and
+-- the list drawn again when it comes (user's screen, 2026-12-28: three rows
+-- read "item 12418" and stayed that way)
+local flipNames
+local function FlipName(e)
+    local name = addon:KnownItemName(e.itemID)
+    if not C_Item.GetItemNameByID(e.itemID) then
+        if not flipNames then
+            flipNames = CreateFrame("Frame")
+            flipNames.waiting = {}
+            flipNames:SetScript("OnEvent", function(self, _, itemID)
+                if not self.waiting[itemID] or not C_Item.GetItemNameByID(itemID) then return end
+                self.waiting[itemID] = nil
+                if self.pending then return end
+                self.pending = true
+                C_Timer.After(0.2, function()
+                    self.pending = nil
+                    if flipTime and flipFrame and flipFrame:IsShown() then ShowFlips() end
+                end)
+            end)
+            flipNames:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+            flipNames:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+        end
+        flipNames.waiting[e.itemID] = true
+    end
+    return name
+end
 
 local function DropFlip(e)
     for i, other in ipairs(flipList) do
@@ -1461,13 +1570,40 @@ local function ClickFlip(e)
     C_Timer.After(FLIP_LOAD_SECONDS, function() Waited(true) end)
 end
 
+-- Cut a row to what this character's gold buys, cheapest first (user,
+-- 2026-12-28: "make sure that these buy to under value recommendations are
+-- affordable to the character at the AH"): 5 axes at 2g counted for someone
+-- with 3g, and pushed the vendor rows they could buy off the list. A
+-- listing is bought whole, except a commodity's. False when it buys none.
+local function FitGold(e, money, same)
+    if (e.cost or 0) <= money then return true end
+    local lots = e.lots or { { e.low, e.count } }
+    table.sort(lots, function(a, b) return a[1] < b[1] end)
+    local partial = not e.lots or FlipIsCommodity(e.itemID)
+    local count, cost, gain = 0, 0, 0
+    for _, lot in ipairs(lots) do
+        local n = lot[2]
+        if lot[1] * n > money - cost then
+            -- Whole listings: all the ones at this price are one lot here
+            local size = partial and 1 or n / (same and same[lot[1]] or 1)
+            n = math.min(n, math.max(0, math.floor((money - cost) / (lot[1] * size))) * size)
+        end
+        if n > 0 then
+            count, cost, gain = count + n, cost + lot[1] * n, gain + (e.sell - lot[1]) * n
+        end
+    end
+    if count == 0 then return false end
+    e.count, e.cost, e.gain = count, math.floor(cost + 0.5), math.floor(gain + 0.5)
+    return true
+end
+
 -- What money makes spent on the best returns first: whole items while
 -- they fit, then a share of the next. An estimate, as each buy is one
 -- listing
 FlipGainFor = function(money)
     local best = {}
     for _, e in ipairs(flipList) do
-        if (e.cost or 0) > 0 then table.insert(best, e) end
+        if (e.cost or 0) > 0 and (e.low or 0) <= money then table.insert(best, e) end
     end
     table.sort(best, function(a, b) return a.gain / a.cost > b.gain / b.cost end)
     local gain = 0
@@ -1485,8 +1621,17 @@ function addon:GetFlips() return flipList end
 function addon:FlipGainFor(money) return FlipGainFor(money) end
 function addon:ClickFlip(e) ClickFlip(e) end
 
+-- "Loading" with moving dots under the title (the frame's OnUpdate)
+local DOT_SECONDS = 0.35
+local function DrawLoading(self, delta)
+    self.elapsed = (self.elapsed or 0) + (delta or 0)
+    if delta and self.elapsed < DOT_SECONDS then return end
+    self.elapsed, self.dots = 0, (self.dots or 0) % 3 + 1
+    self.note:SetText("Loading" .. string.rep(".", self.dots))
+end
+
 ShowFlips = function()
-    if flipTime and time() - flipTime > FLIP_FRESH then
+    if not flipRun and flipTime and time() - flipTime > FLIP_FRESH then
         flipTime, flipListings, flipBuy = nil, nil, nil
         wipe(flipList)
         if flipFrame then flipFrame:Hide() end
@@ -1562,10 +1707,27 @@ ShowFlips = function()
     local both = DisenchantsToo()
     local flips = addon.isForever and addon:Setting("neutralFlips") and neutralAH
     flipFrame.title:SetText((both or flips) and "BUY UNDER VALUE" or "BUY TO VENDOR")
-    local total, cost = 0, 0
-    for _, e in ipairs(flipList) do total, cost = total + e.gain, cost + (e.cost or 0) end
-    if #flipList == 0 then
-        flipFrame.note:SetText(flips and "Nothing under value in the last scan."
+    if flipRun then
+        for _, row in ipairs(flipFrame.rows) do row.entry = nil row:Hide() end
+        DrawLoading(flipFrame)
+        flipFrame:SetScript("OnUpdate", DrawLoading)
+        flipFrame:SetHeight(36 + math.ceil(flipFrame.note:GetStringHeight()))
+        flipFrame:Show()
+        if not GoldsmithDB.ui2.scanPanel then PlacePanel() end
+        return
+    end
+    flipFrame:SetScript("OnUpdate", nil)
+    -- Not what your gold no longer buys, after buying a few
+    local total, cost, list = 0, 0, {}
+    for _, e in ipairs(flipList) do
+        if (e.low or 0) <= GetMoney() or flipBuy and flipBuy.entry == e then
+            table.insert(list, e)
+            total, cost = total + e.gain, cost + (e.cost or 0)
+        end
+    end
+    if #list == 0 then
+        flipFrame.note:SetText((flipDear > 0 or #flipList > 0) and "Nothing under value you have the gold for."
+            or flips and "Nothing under value in the last scan."
             or both and "Nothing under vendor or disenchant value in the last scan."
             or "Nothing under vendor price in the last scan.")
     else
@@ -1574,7 +1736,7 @@ ShowFlips = function()
         -- those 80 items. i only have 1g92s")
         -- With its ROI (user, 2026-12-20)
         local roi = cost > 0 and string.format(" (%d%% ROI)", math.floor(total / cost * 100 + 0.5)) or ""
-        local text = string.format("%d items, about %s to make\nBuying all costs %s%s", #flipList,
+        local text = string.format("%d item%s, about %s to make\nBuying all costs %s%s", #list, #list == 1 and "" or "s",
             addon:FormatMoney(total), addon:FormatMoney(cost), roi)
         local money = GetMoney()
         if money < cost then
@@ -1582,12 +1744,16 @@ ShowFlips = function()
         end
         flipFrame.note:SetText(text)
     end
+    -- More may come: a first scan's items aren't all known yet
+    if learning and learning.left > 0 then
+        flipFrame.note:SetText(string.format("%s\nStill checking %s items", flipFrame.note:GetText(), BreakUpLargeNumbers(learning.left)))
+    end
     local need = addon:NeutralFlipsNeed()
     if need then flipFrame.note:SetText(flipFrame.note:GetText() .. "\n" .. need) end
     local top = 30 + math.ceil(flipFrame.note:GetStringHeight())
-    local shown = math.min(#flipList, FLIP_ROWS)
+    local shown = math.min(#list, FLIP_ROWS)
     for i, row in ipairs(flipFrame.rows) do
-        local e = flipList[i]
+        local e = list[i]
         row.entry, row.itemID = e, e and e.itemID
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", 10, -top - (i - 1) * FLIP_ROW_HEIGHT)
@@ -1609,19 +1775,34 @@ end
 -- flipMin: what an item must make each to be listed (Settings; user,
 -- 2026-11-05). quiet: the list redrawn for a new minimum, nothing to announce
 local AH_OVER_SURE = 1.25
-local function RankFlips(listings, quiet)
-    flipList = {}
-    flipBuy = nil
-    flipListings = listings
+local SetFlips
+local flipLots
+-- In the background after a scan, so nothing of the list changes until it's
+-- all worked out: that's the function it returns
+local function RankFlips(listings, quiet, lots)
+    local flipList, dear = {}, 0
+    local function DropFlip(e)
+        for i, other in ipairs(flipList) do
+            if other == e then table.remove(flipList, i) return end
+        end
+    end
+    local money = GetMoney()
+    local function Fits(e)
+        if FitGold(e, money, lots and lots[e.itemID]) then return true end
+        dear = dear + 1
+        return false
+    end
     local minimum = addon:Setting("flipMin") or 0
     for itemID, rows in pairs(listings) do
+        addon:Yield()
         local sell = SellPrice(itemID)
         if sell and sell > 0 then
             local e
             for _, r in ipairs(rows) do
                 local bid = bidOnly[itemID] and math.floor(r[1] + 0.5) == math.floor(bidOnly[itemID] + 0.5)
                 if r[1] < sell and sell - r[1] >= minimum and not bid then
-                    e = e or { itemID = itemID, sell = sell, count = 0, cost = 0, gain = 0, low = r[1], key = r[3] }
+                    e = e or { itemID = itemID, sell = sell, count = 0, cost = 0, gain = 0, low = r[1], key = r[3], lots = {} }
+                    table.insert(e.lots, { r[1], r[2] })
                     e.count = e.count + r[2]
                     e.cost = e.cost + r[1] * r[2]
                     e.gain = e.gain + (sell - r[1]) * r[2]
@@ -1629,7 +1810,10 @@ local function RankFlips(listings, quiet)
                     if r[3] then e.variants = e.variants or {}; table.insert(e.variants, { r[3], r[1] }) end
                 end
             end
-            if e then e.cost, e.gain = math.floor(e.cost + 0.5), math.floor(e.gain + 0.5); table.insert(flipList, e) end
+            if e then
+                e.cost, e.gain = math.floor(e.cost + 0.5), math.floor(e.gain + 0.5)
+                if Fits(e) then table.insert(flipList, e) end
+            end
         end
     end
     -- Gear under its disenchant value (DisenchantBuy.lua): one row an item,
@@ -1638,7 +1822,7 @@ local function RankFlips(listings, quiet)
     for _, e in ipairs(flipList) do have[e.itemID] = e end
     for _, e in ipairs(addon:DisenchantFlips(listings, bidOnly)) do
         local vendor = have[e.itemID]
-        if not vendor or vendor.gain < e.gain then
+        if Fits(e) and (not vendor or vendor.gain < e.gain) then
             if vendor then DropFlip(vendor) end
             table.insert(flipList, e)
         end
@@ -1649,7 +1833,7 @@ local function RankFlips(listings, quiet)
     for _, e in ipairs(flipList) do have[e.itemID] = e end
     for _, e in ipairs(addon:NeutralFlips(listings, bidOnly)) do
         local sure = have[e.itemID]
-        if not sure or e.gain >= sure.gain * AH_OVER_SURE then
+        if Fits(e) and (not sure or e.gain >= sure.gain * AH_OVER_SURE) then
             if sure then DropFlip(sure) end
             table.insert(flipList, e)
         end
@@ -1670,63 +1854,228 @@ local function RankFlips(listings, quiet)
     end
     local total = 0
     for _, e in ipairs(flipList) do total = total + e.gain end
+    return function() SetFlips(flipList, dear, listings, lots, quiet, total) end
+end
+
+SetFlips = function(list, dear, listings, lots, quiet, total)
+    flipList, flipDear, flipListings, flipLots, flipBuy = list, dear, listings, lots, nil
     if not quiet then
         flipTime = time()
         C_Timer.After(FLIP_FRESH + 1, function() ShowFlips() end)
     end
     if #flipList > 0 and not quiet then
-        addon:Notify("info", addon:Setting("neutralFlips") and neutralAH and "Goldsmith: %d items on the AH under value, about %s to make."
-            or DisenchantsToo() and "Goldsmith: %d items on the AH under vendor or disenchant value, about %s to make."
-            or "Goldsmith: %d items on the AH under vendor price, about %s to make.", #flipList, addon:FormatMoney(total))
+        addon:Notify("info", addon:Setting("neutralFlips") and neutralAH and "Goldsmith: %d item%s on the AH under value, about %s to make."
+            or DisenchantsToo() and "Goldsmith: %d item%s on the AH under vendor or disenchant value, about %s to make."
+            or "Goldsmith: %d item%s on the AH under vendor price, about %s to make.", #flipList, #flipList == 1 and "" or "s", addon:FormatMoney(total))
     end
     ShowFlips()
 end
 
 function addon:RefreshFlips()
-    if flipListings then RankFlips(flipListings, true) end
+    if flipListings and not flipRun then RankFlips(flipListings, true, flipLots)() end
 end
 
--- Reads the scan's listings (a frame at a time), then waits for item data
--- so the vendor prices are known
-function addon:FindVendorFlips(method)
+-- The items' details, which the vendor prices come from. The game answers
+-- about a hundred a second: 6,100 asked for at once lagged it, and 4,334
+-- were still missing when the list was drawn, so good rows were left out (1
+-- item listed, then 28; user, 2026-12-28). Now a few are out at a time,
+-- gear first; the list shows after FIRST_WAIT with what's known, and the
+-- rest comes in behind it. Seen once, an item is never asked for again
+-- (SeenItem). One the game doesn't answer for in ASK_TRIES is left for the
+-- next session.
+local OUT_MOST, ASK_STEP, ASK_EACH = 40, 0.1, 10
+local ASK_WAIT, ASK_TRIES = 6, 2
+local FIRST_WAIT, RELIST = 4, 10
+local flipTries = {}
+local function LoadDetails(listings, mine, done, more)
+    local ids, gear, rest, i = addon:Keys(listings), {}, {}, 0
+    local learn = { at = 0, out = {}, asked = {}, left = 0, sent = 0, items = #ids, started = GetTime() }
+    learning = learn
+    local shown, lastList, got = false, GetTime(), 0
+    local function Show()
+        shown, lastList, got = true, GetTime(), 0
+        done(learn)
+    end
+    local function Step()
+        if learning ~= learn then return end
+        local now = GetTime()
+        local out = 0
+        for id, when in pairs(learn.out) do
+            if addon:SeenItem(id) then
+                learn.out[id], got, learn.left = nil, got + 1, learn.left - 1
+            elseif now - when > ASK_WAIT then
+                learn.out[id] = nil
+                if flipTries[id] < ASK_TRIES then
+                    learn.ids[#learn.ids + 1] = id
+                else
+                    learn.left = learn.left - 1
+                end
+            else
+                out = out + 1
+            end
+        end
+        local asked = 0
+        while not InCombatLockdown() and learn.at < #learn.ids and out < OUT_MOST and asked < ASK_EACH do
+            learn.at = learn.at + 1
+            local id = learn.ids[learn.at]
+            if addon:SeenItem(id) then -- answered late, after ASK_WAIT
+                got, learn.left = got + 1, learn.left - 1
+            else
+                flipTries[id] = (flipTries[id] or 0) + 1
+                learn.out[id], learn.asked[id] = now, true
+                out, asked, learn.sent = out + 1, asked + 1, learn.sent + 1
+                if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+            end
+        end
+        if out == 0 and learn.at >= #learn.ids then
+            learning, learn.left = nil, 0
+            if shown then more(true) else Show() end
+            return
+        end
+        if not shown then
+            if now - learn.started >= FIRST_WAIT then Show() end
+        elseif got > 0 and now - lastList >= RELIST then
+            lastList, got = now, 0
+            more()
+        end
+        C_Timer.After(ASK_STEP, Step)
+    end
+    -- What isn't known yet, a little a frame
+    local function Sort()
+        if learning ~= learn then return end
+        local started = debugprofilestop()
+        while i < #ids and debugprofilestop() - started < FRAME_MS do
+            i = i + 1
+            local id = ids[i]
+            if (flipTries[id] or 0) < ASK_TRIES and not addon:SeenItem(id) then
+                local list = addon:IsGear(id) and gear or rest
+                list[#list + 1] = id
+            end
+        end
+        if i < #ids then C_Timer.After(0, Sort) return end
+        for _, id in ipairs(rest) do gear[#gear + 1] = id end
+        learn.ids, learn.left = gear, #gear
+        Step()
+    end
+    Sort()
+end
+
+-- True while the list is worked out
+function addon:FlipsLoading() return flipRun ~= nil end
+-- Asked for by the list: Buy next doesn't plan again for each of these
+-- (Shop.lua), but once after
+function addon:FlipsAskedFor(itemID) return learning ~= nil and learning.asked[itemID] == true end
+
+-- Lists what a scan found, a little a frame, with "Loading" in the box
+-- meanwhile (user, 2026-12-28). books, lots: what a full scan read already,
+-- so its 290,000 auctions aren't read twice; for a page scan, its results.
+function addon:FindVendorFlips(method, books, lots)
+    if method ~= "full" then lots = nil end -- a full scan that paged instead
     flipMethod = method
+    local mine = {}
+    flipRun, flipBuy, learning = mine, nil, nil
+    if method == "full" then addon:WatchFrames("full scan") end
+    ShowFlips()
     local listings = {}
+    -- quiet: the same scan's list again, with the items that came in since
+    local function List(quiet, learn, done)
+        local finish
+        addon:RunWork(function() finish = RankFlips(listings, quiet, lots) end, nil, function(work)
+            if quiet then
+                -- Not under your mouse, nor in the middle of a purchase
+                if flipRun or flipListings ~= listings then return end
+                local function Swap()
+                    if flipRun or flipListings ~= listings or not finish then return end
+                    if flipBuy or flipFrame and flipFrame:IsShown() and flipFrame:IsMouseOver() then
+                        C_Timer.After(1, Swap)
+                        return
+                    end
+                    finish()
+                end
+                Swap()
+            else
+                if flipRun ~= mine then return end
+                flipRun = nil
+                -- How long it took, to look at later
+                GoldsmithDB.flipTiming = { time = time(), method = method, ms = math.floor(work.totalMs + 0.5),
+                    longest = math.floor(work.longestMs + 0.5), frames = work.frames, items = learn.items,
+                    asked = learn.sent, missing = learn.left, waited = math.floor(GetTime() - learn.started + 0.5) }
+                if finish then finish() else ShowFlips() end
+            end
+            if done then done() end
+        end, "buy list", true)
+    end
     local function Rank()
-        for itemID in pairs(listings) do SellPrice(itemID) end
-        C_Timer.After(2, function() RankFlips(listings) end)
+        if flipRun ~= mine then return end
+        LoadDetails(listings, mine, function(learn)
+            List(nil, learn, function() if not learning and addon.ShopItemsLoaded then addon:ShopItemsLoaded() end end)
+        end, function(last)
+            if last and GoldsmithDB.flipTiming then GoldsmithDB.flipTiming.allAt = time() end
+            if last and addon.ShopItemsLoaded then addon:ShopItemsLoaded() end
+            if flipListings == listings then List(true) end
+        end)
     end
     local api = C_AuctionHouse
-    if method == "full" then
-        local ok, num = pcall(api.GetNumReplicateItems)
-        if not ok or type(num) ~= "number" then return end
-        local i = 0
-        local function Step()
-            local started = debugprofilestop()
-            while i < num do
-                local okI, _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID =
-                    pcall(api.GetReplicateItemInfo, i)
-                i = i + 1
-                if okI and itemID and type(buyout) == "number" and buyout > 0 and type(count) == "number" and count > 0 then
-                    listings[itemID] = listings[itemID] or {}
-                    count = addon:ReplicateUnits(count, itemID)
-                    table.insert(listings[itemID], { buyout / count, count })
+    -- The box is drawn first: the game hands over 7,500 results in one go
+    C_Timer.After(0, function()
+        if flipRun ~= mine then return end
+        if method == "full" and books then
+            local ids, i = addon:Keys(books), 0
+            local function Step()
+                if flipRun ~= mine then return end
+                local started = debugprofilestop()
+                while i < #ids and debugprofilestop() - started < FRAME_MS do
+                    i = i + 1
+                    local rows = {}
+                    for unit, qty in pairs(books[ids[i]]) do rows[#rows + 1] = { unit, qty } end
+                    listings[ids[i]] = rows
                 end
-                if debugprofilestop() - started > 6 then break end
+                if i < #ids then C_Timer.After(0, Step) else Rank() end
             end
-            if i < num then C_Timer.After(0, Step) else Rank() end
-        end
-        Step()
-    else
-        local ok, results = pcall(api.GetBrowseResults)
-        for _, r in ipairs(ok and type(results) == "table" and results or {}) do
-            local key = r.itemKey
-            if key and key.itemID and (key.battlePetSpeciesID or 0) == 0 and type(r.minPrice) == "number" and r.minPrice > 0 then
-                listings[key.itemID] = listings[key.itemID] or {}
-                table.insert(listings[key.itemID], { r.minPrice, 1, key })
+            Step()
+        elseif method == "full" then
+            local ok, num = pcall(api.GetNumReplicateItems)
+            if not ok or type(num) ~= "number" then flipRun = nil ShowFlips() return end
+            local i = 0
+            local function Step()
+                if flipRun ~= mine then return end
+                local started = debugprofilestop()
+                while i < num do
+                    local okI, _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID =
+                        pcall(api.GetReplicateItemInfo, i)
+                    i = i + 1
+                    if okI and itemID and type(buyout) == "number" and buyout > 0 and type(count) == "number" and count > 0 then
+                        listings[itemID] = listings[itemID] or {}
+                        count = addon:ReplicateUnits(count, itemID)
+                        table.insert(listings[itemID], { buyout / count, count })
+                    end
+                    if debugprofilestop() - started > 6 then break end
+                end
+                if i < num then C_Timer.After(0, Step) else Rank() end
             end
+            Step()
+        else
+            local ok, results = books ~= nil, books
+            if not results then ok, results = pcall(api.GetBrowseResults) end
+            results = ok and type(results) == "table" and results or {}
+            local i = 0
+            local function Step()
+                if flipRun ~= mine then return end
+                local started = debugprofilestop()
+                while i < #results and debugprofilestop() - started < FRAME_MS do
+                    i = i + 1
+                    local r = results[i]
+                    local key = r.itemKey
+                    if key and key.itemID and (key.battlePetSpeciesID or 0) == 0 and type(r.minPrice) == "number" and r.minPrice > 0 then
+                        listings[key.itemID] = listings[key.itemID] or {}
+                        table.insert(listings[key.itemID], { r.minPrice, 1, key })
+                    end
+                end
+                if i < #results then C_Timer.After(0, Step) else Rank() end
+            end
+            Step()
         end
-        Rank()
-    end
+    end)
 end
 
 local flipEvents = CreateFrame("Frame")

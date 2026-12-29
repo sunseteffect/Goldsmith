@@ -645,7 +645,8 @@ local function RecordRecipeSource(outputItemID, kind, cost)
         end
         if count >= RECIPE_SOURCES_PER_ITEM then all[oldest] = nil end
     end
-    all[key] = { kind = kind, npc = npc, zone = zone, cost = cost, time = time() }
+    all[key] = { kind = kind, npc = npc, zone = zone, cost = cost, time = time(),
+        faction = UnitFactionGroup and UnitFactionGroup("npc") or nil }
 end
 
 -- Recipes by name, for a vendor's "Plans: Steel Plate Helm"
@@ -658,13 +659,20 @@ local function RecipeOutputByName(name)
 end
 
 -- The places to learn a recipe, cheapest first. Returns a list (empty
--- when none was seen).
+-- when none was seen). Not the other side's: Hagrus in Orgrimmar, opened on
+-- a Horde character, was Kaelith's place for Great Rage Potion with one
+-- selling it in Darnassus (user's screen, 2026-12-28). Places saved before
+-- the faction was go by the name (NpcFaction, RecipeSources.lua).
 function addon:GetRecipeSources(recipe)
     -- Enchants by name: they make no item
     local key = recipe and (recipe.outputItemID or recipe.name)
     local all = key and GoldsmithDB.recipeSources and GoldsmithDB.recipeSources[key]
     local list = {}
-    for _, e in pairs(all or {}) do table.insert(list, e) end
+    local mine = UnitFactionGroup and UnitFactionGroup("player")
+    for _, e in pairs(all or {}) do
+        local side = e.faction or addon:NpcFaction(e.npc)
+        if not mine or not side or side == "Neutral" or side == mine then table.insert(list, e) end
+    end
     table.sort(list, function(a, b)
         if (a.cost or 0) ~= (b.cost or 0) then return (a.cost or 0) < (b.cost or 0) end
         return a.npc < b.npc
@@ -2094,7 +2102,7 @@ function addon:MatchEnchantScrolls()
         addon:Notify("info", "Found scrolls for %d enchant%s. See the Crafts tab in /gsm.", matched, matched == 1 and "" or "s")
     end
     if unlearned > 0 then
-        addon:Notify("info", "Found scrolls for %d enchant%s you haven't learned. See Crafts > Show: Not learned yet in /gsm.",
+        addon:Notify("info", "Found scrolls for %d enchant%s you haven't learned. See Crafts > Not learned yet in /gsm.",
             unlearned, unlearned == 1 and "" or "s")
     end
     if (matched > 0 or unlearned > 0) and addon.Refresh then addon.Refresh() end
@@ -2850,17 +2858,15 @@ local function FormMaterials(recipeID, tx)
     return used, slotOf, outputID, okA and list or nil
 end
 
--- One material at today's value, as the Crafts tab counts it (SlotCost):
--- the price, or making it yourself (milling, your crafts) when that's
--- cheaper, or what you paid when there's no price
+-- One material at today's value, by the Crafts tab's own rule (SlotCost).
+-- It had its own copy, which still took what your past crafts cost when
+-- cheaper: bolts just bought at 3s 69c counted at the 3s 20c Liliana made
+-- some for a week before (user, 2026-12-28)
 local function TodaysUnit(id, name, outputID)
-    local best = addon:GetMarketPrice(id, true)
-    if name and id ~= outputID then
-        for _, made in ipairs({ addon:GetMilledCost(name) or false, addon:GetCraftedCostByName(name) or false }) do
-            if made and (not best or made < best) then best = made end
-        end
+    if not name or id == outputID then
+        return addon:GetMarketPrice(id, true) or (name and addon:GetOwnCost(name, outputID, id))
     end
-    return best or (name and addon:GetOwnCost(name, outputID, id))
+    return addon:TodaysMaterialCost(id, name)
 end
 
 -- What those materials cost you (GetOwnCost, else the price; or with
@@ -3637,6 +3643,11 @@ SlotCost = function(slot)
         end
     end
     if best then return best, bestSource, bestName end
+end
+
+-- The same for one item on its own (the profession window)
+function addon:TodaysMaterialCost(itemID, name)
+    return (SlotCost({ itemIDs = { itemID }, names = { name } }))
 end
 
 -- Cheapest known unit cost for a recipe slot (see SlotCost), for other
@@ -4848,7 +4859,7 @@ local function ScanLearnedRecipes()
                     local unlearned = 0
                     for _ in pairs(GoldsmithDB.unlearned) do unlearned = unlearned + 1 end
                     if unlearned > unlearnedBefore then
-                        addon:Notify("info", "Found %d recipes you haven't learned yet. See Crafts > Show: Not learned yet in /gsm.",
+                        addon:Notify("info", "Found %d recipes you haven't learned yet. See Crafts > Not learned yet in /gsm.",
                             unlearned - unlearnedBefore)
                     end
                 end)

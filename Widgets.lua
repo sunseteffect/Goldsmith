@@ -209,6 +209,44 @@ local function FlattenTop(art)
     return true
 end
 
+-- A corner's art is taller than half a short panel: its side hung out past
+-- the other end (user's screen, 2026-12-28: the buy list with one line).
+-- Each corner gets half the height at most, its inner end cut off.
+local CORNERS = { TopLeftCorner = true, TopRightCorner = true, BottomLeftCorner = false, BottomRightCorner = false }
+local function CropCorners(panel, art)
+    local pieces = {}
+    for name, isTop in pairs(CORNERS) do
+        local piece = art[name]
+        local height = piece and piece.GetTexCoord and piece:GetHeight() or 0
+        if height > 0 then
+            local _, _, _, _, y = piece:GetPoint(1)
+            local ulx, uly, _, lly, urx = piece:GetTexCoord()
+            if not (ulx and uly and lly and urx) then return end
+            table.insert(pieces, { art = piece, top = isTop, height = height, out = math.abs(y or 0),
+                left = ulx, right = urx, from = uly, to = lly })
+        end
+    end
+    local function Fit()
+        local room = panel:GetHeight() or 0
+        if room <= 0 then return end
+        for _, c in ipairs(pieces) do
+            local height = math.min(c.height, math.max(1, room / 2 + c.out))
+            if height ~= c.now then
+                c.now = height
+                local cut = (c.to - c.from) * (1 - height / c.height)
+                c.art:SetHeight(height)
+                if c.top then
+                    c.art:SetTexCoord(c.left, c.right, c.from, c.to - cut)
+                else
+                    c.art:SetTexCoord(c.left, c.right, c.from + cut, c.to)
+                end
+            end
+        end
+    end
+    panel:HookScript("OnSizeChanged", Fit)
+    Fit()
+end
+
 function UI.GameFrame(panel)
     panel.titleY = -10
     if not addon.theme.game or panel.gameFrame then return end
@@ -230,6 +268,7 @@ function UI.GameFrame(panel)
         end
     end
     art:SetAllPoints()
+    pcall(CropCorners, panel, art)
     -- Behind the panel: the title is the panel's own text, and the frame's
     -- art would cover it from in front
     if panel:GetFrameLevel() < 1 then panel:SetFrameLevel(1) end

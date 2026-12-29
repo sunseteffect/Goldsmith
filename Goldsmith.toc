@@ -36,6 +36,7 @@ OrderCost.lua
 OrderList.lua
 Queue.lua
 QueueTab.lua
+ItemsForever.lua
 Scan.lua
 Shop.lua
 VendorsForever.lua

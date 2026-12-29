@@ -403,11 +403,17 @@ Update = function()
             row.button:Hide()
         end
     end
-    if #jobs > JOBS then
+    -- Retail crafts from the warband bank, so it's as good as mailing (user,
+    -- 2026-12-28). Not for a character whose plans leave the bank out.
+    local notes, bank = {}, not addon.isForever
+    for _, job in ipairs(jobs) do bank = bank and addon:UsesBank(job.key) end
+    if #jobs > JOBS then table.insert(notes, string.format("And %d more characters: send these first.", #jobs - JOBS)) end
+    if bank then table.insert(notes, "Or put them in the warband bank.") end
+    if #notes > 0 then
         panel.note:ClearAllPoints()
         panel.note:SetPoint("TOPLEFT", 10, -y)
         panel.note:SetWidth(width)
-        panel.note:SetText(string.format("And %d more characters: send these first.", #jobs - JOBS))
+        panel.note:SetText(table.concat(notes, "\n"))
         panel.note:Show()
         y = y + panel.note:GetStringHeight() + 6
     else

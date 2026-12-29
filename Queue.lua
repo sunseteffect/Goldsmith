@@ -1204,6 +1204,8 @@ function addon:BlockedLabel(s)
         if what and what:find("in the bank") then return "In the bank", "warning" end
         if what and what:find("in your mailbox") then return "In the mailbox", "warning" end
         if what and what:find("not mailed yet") then return "Not mailed yet", "warning" end
+        local holder = what and what:match("%(%d+ still on ([^,%)]+)%)") -- retail: mail or the warband bank
+        if holder then return "Still on " .. holder, "warning" end
         if what and not what:find(",") then return "Needs " .. (what:gsub("^%d+ ", "")), "warning" end
         return "Needs materials", "warning"
     elseif blocker:find("concentration") then
@@ -1703,13 +1705,13 @@ local function CreatePanel()
 
     -- Where to go first (QueueStops)
     panel.stopsTitle = UI.Text(panel, "label", "gold")
-    panel.stopsTitle:SetText("Do first")
+    panel.stopsTitle:SetText("Before crafting:")
     -- What it is (user, 2026-12-27)
     panel.stopsHover = CreateFrame("Frame", nil, panel)
     panel.stopsHover:SetAllPoints(panel.stopsTitle)
     panel.stopsHover:EnableMouse(true)
     UI.SetTooltip(panel.stopsHover, function(tooltip)
-        tooltip:AddLine("Do first", 1, 1, 1)
+        tooltip:AddLine("Before crafting", 1, 1, 1)
         tooltip:AddLine("What to buy or pick up before you can craft the whole queue, and where.", 0.8, 0.8, 0.8, true)
     end)
     -- Vendor directions on or off, in one click (user, 2026-12-27: "some

@@ -276,11 +276,22 @@ local function RowTooltip(tooltip, item)
                 tooltip:AddLine(addon:HeldGapText(gap, gapItem), 0.8, 0.8, 0.8, true)
             end
         end
-        if #plan.buyAH > 0 then
-            tooltip:AddLine(" ")
-            tooltip:AddLine("To buy for it (after the crafts above it):", 0.8, 0.8, 0.8)
-            for _, entry in ipairs(plan.buyAH) do
-                tooltip:AddDoubleLine("    " .. entry.name, "x" .. entry.quantity, 0.9, 0.9, 0.9, 1, 1, 1)
+        -- What's left to buy, by where, as the queue panel says it: only the
+        -- AH's was here, so leather and elixirs looked like all of it (user,
+        -- 2026-12-28)
+        local own, neutral = {}, {}
+        for _, e in ipairs(plan.buyAH) do table.insert(e.neutral and neutral or own, e) end
+        local above = view.q and view.q.rows[1] ~= item and " (after the crafts above it)" or ""
+        local first = true
+        for _, place in ipairs({ { "Buy on the AH", own }, { "Buy at the neutral AH", neutral },
+            { "Buy from a vendor", plan.buyVendor or {} } }) do
+            if #place[2] > 0 then
+                if first then tooltip:AddLine(" ") end
+                tooltip:AddLine(place[1] .. (first and above or "") .. ":", 0.8, 0.8, 0.8)
+                first = false
+                for _, entry in ipairs(place[2]) do
+                    tooltip:AddDoubleLine("    " .. entry.name, "x" .. entry.quantity, 0.9, 0.9, 0.9, 1, 1, 1)
+                end
             end
         end
     end
