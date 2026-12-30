@@ -20,9 +20,10 @@ local NEWS = {
         items = {
             { "Buy under value", "After a scan, the AH panel lists what costs less than it's worth: to sell to a vendor or disenchant.", forever = true },
             { "Disenchanting", "A panel with the gear worth disenchanting and what it usually makes; one click for the next. It opens when you place an Arcane Salvager, from Do this next, or with /gsm de.", forever = true },
+            { "Neutral AH", "Flips to sell at your own AH, and cheaper materials for your plans. Both start off: Settings > Buy under value and Settings > Buy next.", forever = true },
             { "Where to learn it", "Crafts > Not learned yet: right-click a recipe to pin its trainer or vendor on your map. If you use the What's Training? addon, it knows places you haven't been.", forever = true },
             { "Before crafting", "The queue panel lists your stops first: AH, mailbox, bank, vendor. Tick Directions to pin the next one." },
-            { "Warband bank", "At the bank, one click puts in what your other characters' queues need.", retail = true },
+            { "Warband bank", "At the bank, one click puts in what your other characters' queues need, or takes out what you'll mill or prospect.", retail = true },
             { "Your picks stick", "Right-click a material in a plan to buy or craft it: every plan remembers. Or always buy: Settings > Suggestions > Make materials when it saves." },
             { "Pick dates", "History: click Any date for one day or a range." },
             { "Export", "Settings > History: every sale, purchase and deposit for Excel or Google Sheets." },
