@@ -184,14 +184,14 @@ TAB_PARTS.queue = function(list)
     Add(list, "Shopping list",
         "With Auctionator, one shopping list for everything in this character's queue (the one picked in Whose queue). Items come off it as you buy them. Or press Buy next in Goldsmith's panel by the AH, and use the panel beside a vendor for vendor materials.",
         view.shop)
-    Add(list, "Craft next", "Does the next step of the queue: one click per craft. A material several crafts need is made for all of them at once.", view.craft)
+    Add(list, "Craft next", "Does the next step of the queue: one click per craft. A material several crafts need is made for all of them at once. The queue panel by your profession window has this button too, and lists where to go before crafting.", view.craft)
 end
 
 -- Forever's trade company tab (TradeTab.lua)
 TAB_PARTS.trade = function(list)
     local view = Screen("trade")
     if not view then return end
-    Add(list, "Show", "Craftsman's Writs or Waylaid Crates.", view.mode)
+    Add(list, "Show", "Craftsman's Writs or Waylaid Crates. Writs this character has done, or is too low for, aren't listed.", view.mode)
     Add(list, "Group by",
         "Writs by hand-in zone, or by area (zones next to each other), to do several in one trip.", view.group)
     Add(list, "Hide zones over my level", "Leaves out writs handed in where you can't go yet.", view.hideHigh)
@@ -260,7 +260,7 @@ TAB_PARTS.history = function(list)
     if view.dates then
         Add(list, "Dates", "One day or a range, for History only. Click for a calendar (a second day makes a range), type 12/23 or 12/20 - 12/25, or step with the arrows.", view.dates)
     end
-    Add(list, "Kinds", "Show one kind: sales, purchases, deposits, crafts, orders, gathering or boxes opened.",
+    Add(list, "Kinds", "Show one kind: sales, purchases, deposits, crafts, orders, gathering or boxes opened" .. (addon.isForever and ", or disenchants" or "") .. ".",
         chips[1], chips[#chips])
     Add(list, "Character", "Show one character's entries.", view.character)
     Add(list, "History",
