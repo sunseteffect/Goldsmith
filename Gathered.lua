@@ -223,6 +223,12 @@ local function StartCast()
     castingSince = GetTime()
 end
 
+-- An item was just used to craft (the Salt Shaker, Cooldowns.lua): what
+-- comes into the bags now is what it made, not gathered
+function addon:LootIsCrafted()
+    Busy()
+end
+
 local function Crafting()
     if castingSince and GetTime() - castingSince < CAST_LIMIT then return true end
     castingSince = nil

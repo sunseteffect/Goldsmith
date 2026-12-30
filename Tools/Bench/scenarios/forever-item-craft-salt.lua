@@ -5,6 +5,9 @@
 -- this next listed its cooldown, and a queued one said to log in on a
 -- character who knows it.
 local bench = dofile(BENCH_DIR .. "bench.lua")
+-- The game's loot messages, read as Goldsmith loads
+LOOT_ITEM_PUSHED_SELF = LOOT_ITEM_PUSHED_SELF or "You receive item: %s."
+LOOT_ITEM_SELF = LOOT_ITEM_SELF or "You receive loot: %s."
 if not os.getenv("GOLDSMITH_SAVED") then
     bench.savedPath = "C:/Program Files (x86)/World of Warcraft/_forever_/WTF/Account/SUNSETEFFECT/SavedVariables/Goldsmith.lua"
 end
@@ -141,9 +144,35 @@ C_Container.GetItemCooldown = function(id)
     if id == 15846 then return shakerStart, shakerStart > 0 and 255600 or 0, 1 end
     return 0, 0, 1
 end
+local function Gathered()
+    local n = 0
+    for _, g in ipairs(GoldsmithDB.gathered) do if g.itemID == SALT then n = n + g.qty end end
+    return n
+end
+local function Batches()
+    local n = 0
+    for _, b in ipairs((GoldsmithDB.craftBatches or {}).entries or {}) do if b.itemID == SALT then n = n + b.qty end end
+    return n
+end
+local lots = GoldsmithDB.craftLots[SALT]
+local gatheredBefore, batchesBefore, lotsBefore = Gathered(), Batches(), lots and #lots or 0
 bench.Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-1", SHAKER)
 shakerStart = GetTime()
+local saltLink = "|cffffffff|Hitem:15409::::::::60:::::|h[Refined Deeprock Salt]|h|r"
+bench.Fire("CHAT_MSG_LOOT", (LOOT_ITEM_PUSHED_SELF:gsub("%%s", function() return saltLink end)))
 bench.Advance(2)
+-- A craft, not gathered for free (user, 2026-12-30)
+bench.Equal("not counted as gathered", Gathered(), gatheredBefore)
+bench.Equal("History has the craft", Batches(), batchesBefore + 1)
+lots = GoldsmithDB.craftLots[SALT]
+bench.Equal("its cost is saved", lots and #lots or 0, lotsBefore + 1)
+local lot = lots and lots[#lots]
+bench.Check("1 Deeprock Salt went in", lot and lot.used and lot.used[8150] == 1)
+bench.Check("it cost something", lot and lot.unitCost and lot.unitCost > 0, lot and tostring(lot.unitCost))
+-- Later loot of it (not from the shaker) still counts as gathered
+bench.Advance(5)
+bench.Fire("CHAT_MSG_LOOT", (LOOT_ITEM_PUSHED_SELF:gsub("%%s", function() return saltLink end)))
+bench.Equal("later loot still gathered", Gathered(), gatheredBefore + 1)
 local e = Queued()
 bench.Check("used: done in the queue", e == nil or (e.made or 0) >= 1, e and ("made " .. tostring(e.made)))
 local cd = addon:GetRecipeCooldown(SHAKER)

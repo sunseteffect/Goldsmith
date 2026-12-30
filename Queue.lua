@@ -2043,6 +2043,9 @@ local function UpdatePanel()
         local ok, bags = pcall(C_Item.GetItemCount, row.recipe.name, false)
         if ok and (bags or 0) > 0 then useItem = row.recipe.name end
     end
+    -- Shown first: the use button only goes over a panel that is up, so the
+    -- first opening left "Use Salt Shaker" grey until the next update
+    panel:Show()
     if SetUseItem(useItem) then enabled = true end
     panel.button:SetEnabled(enabled)
     panel.button:SetAlpha(enabled and 1 or 0.5)

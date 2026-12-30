@@ -122,7 +122,7 @@ function addon:SetSetting(key, value)
     if (key == "flipMin" or key == "disenchantReturn" or key == "disenchantEach" or key == "salvager"
         or key == "neutralFlips" or key == "flipReturn" or key == "flipEach" or key == "buyList" or key == "buyShare" or key == "flipVendor" or key == "flipDisenchant") and addon.RefreshFlips then addon:RefreshFlips() end
     -- Crafts are priced at their disenchant value (DisenchantCraft.lua)
-    if (key == "salvager" or key == "disenchantEverywhere" or key == "craftSave") and addon.DataChanged then addon:DataChanged() end
+    if (key == "salvager" or key == "disenchantEverywhere" or key == "craftSave" or key == "craftDisenchant") and addon.DataChanged then addon:DataChanged() end
     if addon.Refresh then addon.Refresh() end
 end
 
@@ -901,6 +901,8 @@ local function BuildMinLine(forever)
     -- Disenchanting (DisenchantValue.lua): count an Arcane Salvager (on by
     -- itself once you use one), and show values on every character
     if forever then DEFAULTS.salvager, DEFAULTS.disenchantEverywhere = false, true end
+    -- Crafts priced at their disenchant value when that's better
+    if forever then DEFAULTS.craftDisenchant = true end
     -- What gear must make to be on the AH panel's list to disenchant
     -- (50c: the lowest greens hold about 2s, user, 2026-12-29)
     if forever then DEFAULTS.disenchantReturn, DEFAULTS.disenchantEach = 20, 50 end
@@ -1126,6 +1128,11 @@ local HELP = {
         "At one, each disenchant gives an extra dust or essence half the time (never an extra shard).",
         "On: every disenchant value assumes you'll use one, also while you shop away from it. It turns on by itself the first time you use one.",
     },
+    craftDisenchant = {
+        "Crafts to disenchant",
+        "A craft worth more disenchanted than sold counts that as its profit, and is marked DE. Only when one of your characters can disenchant.",
+        "Off: crafts go by their AH price. The buy list and the disenchant panel stay.",
+    },
     disenchantEverywhere = {
         "Disenchant values on every character",
         "On: gear says when it's worth more disenchanted on any character, if one of yours can do it. You mail it over.",
@@ -1252,7 +1259,7 @@ if addon.isForever then
     for _, page in ipairs(PAGES) do
         if page.key == "display" then table.insert(page.rows, "tradeRep") end
         if page.key == "buying" then table.insert(page.rows, 2, "neutralMaterials") end
-        if page.key == "suggestions" then table.insert(page.rows, "salvager") end
+        if page.key == "suggestions" then table.insert(page.rows, "craftDisenchant") table.insert(page.rows, "salvager") end
         if page.key == "display" then table.insert(page.rows, "disenchantEverywhere") end
     end
 end
@@ -1688,6 +1695,7 @@ function addon:CreateSettingsPanel(parent)
             or "Needs Auction House scan on.")
     end
 
+    rows.craftDisenchant = ToggleRow(content, panel, "craftDisenchant", "Crafts to disenchant", "Count disenchanting a craft when it pays more than selling it.")
     rows.salvager = ToggleRow(content, panel, "salvager", "Count an Arcane Salvager", "Disenchant values assume you use one.")
     rows.disenchantEverywhere = ToggleRow(content, panel, "disenchantEverywhere", "Disenchant values on every character",
         "Off: only on your enchanter.")

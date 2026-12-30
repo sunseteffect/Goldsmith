@@ -24,6 +24,9 @@ end
 -- it's this character
 local function DisenchanterFor(itemID)
     if not (addon.isForever and itemID and GoldsmithDB) then return nil end
+    -- Crafts to disenchant off (user, 2026-12-30): crafts go by the AH, as
+    -- when nobody disenchants
+    if addon:Setting("craftDisenchant") == false then return nil end
     if not addon:ItemDisenchantOdds(itemID) then return nil end
     local who = addon:Disenchanter()
     if not who then return nil end

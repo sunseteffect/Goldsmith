@@ -36,7 +36,9 @@ local addon = bench.Login("Maddoxynn", { db = db })
 -- None held anywhere, whatever the last login saved
 bench.world.bank[AZEROOT], bench.world.bank[AZEROOT + 1] = nil, nil
 bench.SetBags({ [AZEROOT] = 0, [AZEROOT + 1] = 0 })
+GoldsmithDB.settings.autoScan = false
 bench.OpenAH()
+bench.Advance(2) -- Buy next waits for the AH first
 bench.Has("Buy next names the item", bench.Screen(), "Buy 8 Azeroot")
 
 -- Click 1: asks the AH for the price

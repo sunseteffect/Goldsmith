@@ -4820,9 +4820,10 @@ local function Refresh(v, state)
     if v.canLearn then
         v.canLearn:SetShown(unlearnedMode)
         v.skillUp:SetShown(not focus and not unlearnedMode)
-        v.toDisenchant:SetShown(not focus and not unlearnedMode)
+        local countsDE = addon:Setting("craftDisenchant") ~= false
+        v.toDisenchant:SetShown(not focus and not unlearnedMode and countsDE)
         v.showIgnored:ClearAllPoints()
-        v.showIgnored:SetPoint("LEFT", unlearnedMode and v.canLearn or v.toDisenchant, "RIGHT", 18, 0)
+        v.showIgnored:SetPoint("LEFT", unlearnedMode and v.canLearn or countsDE and v.toDisenchant or v.skillUp, "RIGHT", 18, 0)
     end
     -- "cooldown" lists every recipe with a cooldown on any of your
     -- characters, ready or not (Idea Board, 2026-10-28; built 2026-11-10).
@@ -4901,7 +4902,7 @@ local function Refresh(v, state)
         mixed = shown > 1
     end
     -- Hide gear (Show menu): salvage is never gear
-    local disenchantOnly = ui.craftsDisenchant and addon.isForever and not focus and not unlearnedMode
+    local disenchantOnly = ui.craftsDisenchant and addon.isForever and addon:Setting("craftDisenchant") ~= false and not focus and not unlearnedMode
     if disenchantOnly then
         local kept = {}
         for _, item in ipairs(items) do
@@ -5083,7 +5084,7 @@ local function Filters(v)
     if ui.craftsSkillUp and addon.isForever and CraftsShow() ~= "unlearned" then
         table.insert(list, { label = "Has skill up", clear = Clear(function() ui.craftsSkillUp = nil end) })
     end
-    if ui.craftsDisenchant and addon.isForever and CraftsShow() ~= "unlearned" then
+    if ui.craftsDisenchant and addon.isForever and addon:Setting("craftDisenchant") ~= false and CraftsShow() ~= "unlearned" then
         table.insert(list, { label = "To disenchant", clear = Clear(function() ui.craftsDisenchant = nil end) })
     end
     return list

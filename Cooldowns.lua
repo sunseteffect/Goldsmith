@@ -433,6 +433,13 @@ local function OnItemCraft(spellID)
     if addon.QueueCrafted then
         addon:QueueCrafted(spellID, recipe.outputQty or 1, recipe.outputItemID)
     end
+    -- A craft like any other: it cost its materials. The game sends no
+    -- craft result for it, so the salt went into History as gathered, free
+    -- (user, 2026-12-30)
+    if recipe.outputItemID then
+        addon:LootIsCrafted()
+        addon:RecordCraftLot(recipe, { itemID = recipe.outputItemID, quantity = recipe.outputQty or 1 })
+    end
 end
 
 -- Saved before the above: a cooldown recorded on a character who isn't

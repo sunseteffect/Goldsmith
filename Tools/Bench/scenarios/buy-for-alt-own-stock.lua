@@ -29,7 +29,9 @@ bench.Login("Maddoxynn", { db = db })
 bench.world.bank[AZEROOT], bench.world.bank[AZEROOT + 1] = nil, nil
 -- Maddoxynn holds 3 of the 8
 bench.SetBags({ [AZEROOT] = 3, [AZEROOT + 1] = 0 })
+GoldsmithDB.settings.autoScan = false
 bench.OpenAH()
+bench.Advance(2) -- Buy next waits for the AH first
 local screen = bench.Screen()
 bench.Has("buys only the rest", screen, "Buy 5 Azeroot")
 bench.Has("says yours count", screen, "Your 3 Azeroot count too: mail them to Mysticmead with these.")

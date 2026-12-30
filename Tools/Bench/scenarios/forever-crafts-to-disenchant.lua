@@ -8,7 +8,7 @@ local db = bench.LoadSaved()
 db.foreverTest = true
 db.disenchant, db.dealBuys, db.kept, db.lab, db.ignored = nil, nil, nil, nil, nil
 db.settings = db.settings or {}
-for _, k in ipairs({ "salvager", "disenchantEverywhere", "minROI", "minLine" }) do db.settings[k] = nil end
+for _, k in ipairs({ "salvager", "disenchantEverywhere", "craftDisenchant", "minROI", "minLine" }) do db.settings[k] = nil end
 local function Recipe(id, name, out)
     db.recipes[id] = { recipeID = id, name = name, outputName = name, outputItemID = out, outputQty = 1, outputMin = 1, outputMax = 1,
         profession = "Blacksmithing", skillLine = "Blacksmithing", reagents = { { itemIDs = { BAR }, names = { "Bench Bar" }, quantity = 1 } } }
@@ -83,6 +83,28 @@ bench.Has("filter: just the helm, even with Hide gear on", text, "\n1 craft\n", 
 ui.craftsDisenchant, ui.craftsGear = nil, nil
 addon.RefreshWindow() bench.Advance(4)
 bench.HasNot("unticked: not Filtered by it", table.concat(bench.Screen(), "\n"), "Filtered: To disenchant", true)
+
+-- Settings > Suggestions > Crafts to disenchant off: crafts go by the AH
+-- (user, 2026-12-30)
+bench.Equal("on to start with", addon:Setting("craftDisenchant"), true)
+ui.craftsDisenchant = true
+GoldsmithDB.ownScan.prices[HELM] = { 400 }
+addon:SetSetting("craftDisenchant", false)
+bench.Advance(4)
+helm = Row("Bench Leveling Helm")
+bench.Equal("off: the helm isn't one to disenchant", helm and helm.info.exit, nil)
+bench.Near("off: its profit is the AH's", helm and helm.info.profit, 400 * 0.95 - 500, 1)
+local plan = addon:BuildPlan(GoldsmithDB.recipes[CRAFT_HELM], 1)
+bench.Check("off: a plan too", plan and not plan.exit and (plan.profit or 0) < 0, plan and tostring(plan.profit))
+bench.Check("off: a green still has its disenchant value", ((addon:DisenchantValue(HELM) or {}).value or 0) > 900)
+text = table.concat(bench.Screen(), "\n")
+bench.HasNot("off: no box, and a ticked one hides nothing", text, "To disenchant", true)
+bench.HasNot("off: more than the helm shows", text, "\n1 craft\n", true)
+addon:SetSetting("craftDisenchant", true)
+bench.Advance(4)
+helm = Row("Bench Leveling Helm")
+bench.Equal("on again: to disenchant", helm and helm.info.exit and helm.info.exit.kind, "disenchant")
+ui.craftsDisenchant = nil
 
 -- Your own sales over TSM's rate
 rates[SOUL] = 0.1
