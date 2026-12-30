@@ -1,7 +1,7 @@
 -- Forever: a recipe with no known place says the What's Training? addon
 -- lists more, only while it isn't running (user, 2026-12-30)
 local bench = dofile(BENCH_DIR .. "bench.lua")
-local HINT = "The What's Training? addon lists more places."
+local HINT = "Download the What's Training? addon for more places."
 local db = bench.LoadSaved()
 db.foreverTest = true
 db.unlearned = { [990301] = { recipeID = 990301, name = "Bench Mystery", outputName = "Bench Mystery", outputItemID = 990302,

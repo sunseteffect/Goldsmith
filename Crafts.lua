@@ -813,7 +813,7 @@ local function WhereToLearn(tooltip, recipe)
     -- Only here, with no place to show and the addon not running (user,
     -- 2026-12-30)
     if addon.isForever and not addon:HasWhatsTraining() then
-        Note(tooltip, "The What's Training? addon lists more places.")
+        Note(tooltip, "Download the What's Training? addon for more places.")
     end
 end
 
