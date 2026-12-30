@@ -207,6 +207,8 @@ local function WhatsTraining()
     return type(d) == "table" and type(d.recipes) == "table" and type(d.sources) == "table" and d or nil
 end
 
+function addon:HasWhatsTraining() return WhatsTraining() ~= nil end
+
 -- An NPC's side by name, "Alliance" or "Horde"; nil when it's neutral,
 -- unknown, or both sides have one of that name
 local npcSides

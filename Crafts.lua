@@ -810,7 +810,14 @@ local function WhereToLearn(tooltip, recipe)
     else
         Note(tooltip, "Not seen at a trainer or vendor you've opened. It may be a drop, a quest, or a trainer or vendor you haven't opened yet.")
     end
+    -- Only here, with no place to show and the addon not running (user,
+    -- 2026-12-30)
+    if addon.isForever and not addon:HasWhatsTraining() then
+        Note(tooltip, "The What's Training? addon lists more places.")
+    end
 end
+
+addon.WhereToLearnLines = WhereToLearn -- for the bench
 
 -- A recipe you could buy on the AH, and when it's paid for
 local function RecipeOnAH(tooltip, item, profit)
