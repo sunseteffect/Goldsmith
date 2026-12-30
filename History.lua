@@ -580,7 +580,7 @@ local function Refresh(view, state)
 
     local notes = {}
     for _, row in ipairs(rows) do
-        if row.profitEstimated then table.insert(notes, "~ estimated cost (hover for why)") break end
+        if row.profitEstimated then table.insert(notes, "~ estimated (hover for why)") break end
     end
     for _, row in ipairs(rows) do
         if row.partial and row.profit then table.insert(notes, "* some material costs unknown") break end
@@ -594,7 +594,7 @@ local function Refresh(view, state)
     if not from or from < since then
         for _, row in ipairs(rows) do
             if row.kind == "Craft" then
-                table.insert(notes, string.format("crafts before %s: your last %d of each item",
+                table.insert(notes, string.format("crafts to %s: last %d each",
                     date("%b %d", since), addon.CRAFT_LOT_LIMIT))
                 break
             end

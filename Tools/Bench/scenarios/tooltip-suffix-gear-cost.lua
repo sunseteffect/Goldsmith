@@ -21,6 +21,7 @@ end
 
 addon:SetSetting("tooltips", "full")
 addon.ledger:addCost("Unassigned", "Bench Hammer of Magic", 1, 900, "PURCHASE", HAMMER)
+bench.world.bags[HAMMER] = 1
 local shown = Hover("|cff1eff00|Hitem:" .. HAMMER .. "::|h[Bench Hammer of Magic]|h|r")
 -- Break-even on screen, what you paid with Ctrl (2026-12-25)
 bench.Has("break-even from what you paid", shown, "Break-even on yours")

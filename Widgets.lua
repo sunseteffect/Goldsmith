@@ -411,10 +411,27 @@ end
 -- long hovers or ones explaining many numbers: a hover whose explanation is
 -- a line or two (a button, a filter, a panel) shows it with AddLine, no
 -- Ctrl (user, 2026-12-26: "the control was supposed to be for like the
--- long tooltips")
-function addon:Explain(tooltip, text, r, g, b)
+-- long tooltips"). Right under a "Label   value" line, the label turns gold
+-- and the explanation is indented under it, so a keyword is easy to find
+-- (user, 2026-12-29: "its kind of mushed together hard to find what you
+-- are looking for"). A label already indented (one of a list) stays as is.
+-- indent: pixels, to indent it anyway. Older calls pass true there (the
+-- wrap, always on): not an indent.
+local EXPLAIN_INDENT = 12
+local function KeywordAbove(tooltip)
+    local name, n = tooltip.GetName and tooltip:GetName(), tooltip.NumLines and tooltip:NumLines() or 0
+    if not name or n < 2 then return false end
+    local left, right = _G[name .. "TextLeft" .. n], _G[name .. "TextRight" .. n]
+    local label = left and left.GetText and left:GetText()
+    local value = right and right.IsShown and right:IsShown() and right:GetText()
+    if not label or not value or value == "" or label:find("^%s") then return false end
+    left:SetTextColor(1, 0.82, 0)
+    return true
+end
+function addon:Explain(tooltip, text, r, g, b, indent)
     if addon:ExplanationsShown() then
-        tooltip:AddLine(text, r or 0.6, g or 0.6, b or 0.6, true)
+        if type(indent) ~= "number" then indent = KeywordAbove(tooltip) and EXPLAIN_INDENT or nil end
+        tooltip:AddLine(text, r or 0.6, g or 0.6, b or 0.6, true, indent)
         tip.explained = true
     else
         tip.hidden = true

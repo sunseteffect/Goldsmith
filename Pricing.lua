@@ -924,6 +924,10 @@ function addon:GetAHPriceInfo(itemID, buying)
     -- undercut (see SEARCH_MAX_DROP)
     local searched = preferred ~= "tsm" and addon:GetSearchPrice(itemID)
     if searched and (not price or searched >= price * (1 - SEARCH_MAX_DROP)) then
+        -- About what your scan saw, with quantity behind it: no doubt left.
+        -- Shift-clicking a writ priced it at its usual price, far above
+        -- (user's screens, 2026-12-29)
+        if source == "Scan" then return SaleCheck(itemID, searched, "Search", buying) end
         return DepthCheck(itemID, SaleCheck(itemID, searched, "Search", buying))
     end
     return DepthCheck(itemID, price, source, age, note)
@@ -4048,6 +4052,38 @@ local function RewardCost(itemName, units, itemID, before)
     end
 end
 
+-- Something you both craft and buy: the newest of either, covering `units`.
+-- 17 Hillman's Shoulders bought at 12s had a 10s 46c break-even, from 20
+-- crafted at 9s 94c ten days before (user, 2026-12-29). nil when no
+-- purchase is among them: then it's what your crafts cost, as always.
+-- "paid" when all were bought, so the sale counts as reselling.
+-- cash: your crafts at the gold they took, as LotAverage. Returns cost,
+-- partial, source, units bought, units crafted.
+function addon:CraftedOrBoughtCost(itemName, itemID, units, cash)
+    local list = {}
+    for _, e in ipairs(addon.ledger:index().purchases[itemName] or {}) do
+        if e.itemID == itemID and (e.quantity or 0) > 0 then
+            list[#list + 1] = { time = e.timestamp or 0, qty = e.quantity, each = (e.totalCopper or 0) / e.quantity }
+        end
+    end
+    if #list == 0 then return nil end
+    for _, lot in ipairs(GoldsmithDB.craftLots[itemID] or {}) do
+        list[#list + 1] = { time = lot.time or 0, qty = lot.qty or 0, each = cash and lot.cash or lot.unitCost, partial = lot.partial, crafted = true }
+    end
+    table.sort(list, function(a, b) return a.time > b.time end)
+    local need, total, covered, partial, bought, crafted = math.max(units or 1, 1), 0, 0, false, 0, 0
+    for _, a in ipairs(list) do
+        local take = math.min(a.qty, need - covered)
+        if take > 0 and a.each then
+            total, covered = total + take * a.each, covered + take
+            if a.crafted then crafted, partial = crafted + take, partial or a.partial or false else bought = bought + take end
+        end
+        if covered >= need then break end
+    end
+    if bought == 0 then return nil end
+    return total / covered, partial, crafted > 0 and "crafted" or "paid", bought, crafted
+end
+
 function addon:GetUnitCostBasis(itemName, units, itemID)
     if GoldsmithDB.freeItems and GoldsmithDB.freeItems[itemName] then
         return 0, false, "free"
@@ -4058,6 +4094,8 @@ function addon:GetUnitCostBasis(itemName, units, itemID)
         -- included), not just the newest craft: selling 1 of 4 Missives
         -- took only the newest craft's cost
         local cover = math.max(addon.GetHeld and addon:GetHeld(itemID) or 0, units or 1)
+        local mixed, mixedPartial, mixedSource = addon:CraftedOrBoughtCost(itemName, itemID, cover)
+        if mixed then return mixed, mixedPartial, mixedSource end
         local crafted, _, craftedPartial = addon:GetCraftedCost(itemID, cover)
         if crafted then return crafted, craftedPartial, "crafted" end
     end
@@ -4474,6 +4512,10 @@ local function AddTooltipLines(tooltip, data)
     -- Break-even when it's yours to post; what it cost you otherwise (user,
     -- 2026-12-25: "break even ... only if i am going to post on the AH.
     -- Cost is also important for when i don't sell on the AH")
+    -- Only with one of yours somewhere: a pattern bought to resell and sold
+    -- the next day still had a break-even a week later (user, 2026-12-29).
+    -- What the last ones cost is still there with Ctrl.
+    local holding = own and addon:HeldAnywhere(data.id) > 0
     local shownBreakEven = false
     if not short and listable then
         local BR, BG, BB = 1, 0.82, 0
@@ -4482,7 +4524,7 @@ local function AddTooltipLines(tooltip, data)
         -- 2026-11-30). None at all: no break-even, as for gathered ones.
         local spent = own and ownSource and ownSource:find("crafted") and addon:GoldSpentEach(name, nil, data.id)
         local breakEven = spent or own
-        if own and own > 0 and ownSource ~= "gathered" and breakEven > 0 then
+        if holding and own > 0 and ownSource ~= "gathered" and breakEven > 0 then
             addon:TooltipLine(tooltip, "break-even on yours",
                 FormatGold(breakEven / (1 - AH_CUT)) .. (ownPartial and "+" or ""), 1, 1, 1, BR, BG, BB)
             shownBreakEven = true
@@ -4496,7 +4538,7 @@ local function AddTooltipLines(tooltip, data)
             end
         end
     end
-    if own and (short or not shownBreakEven or Extra()) then
+    if own and (short or (holding and not shownBreakEven) or Extra()) then
         addon:TooltipLine(tooltip, "yours cost you",
             string.format("%s%s each", FormatGold(own), ownPartial and "+" or ""), 1, 1, 1, 1, 1, 1)
         if not short then

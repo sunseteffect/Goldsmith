@@ -756,6 +756,7 @@ end
 
 local function Legend()
     return {
+        { "click", "Best ROI, Fastest seller or Disenchanting: open it" },
         { "hover", ": details and records" },
     }
 end

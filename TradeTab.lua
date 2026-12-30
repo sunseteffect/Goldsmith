@@ -333,7 +333,6 @@ local function RowTooltip(tooltip, item)
         local hand = addon:CrateHandIn()
         Line(tooltip, "Hand in", addon:HandInText(hand))
         if item.have > 0 then Line(tooltip, "In your bags", tostring(item.have)) end
-        addon:ShiftClickHint(tooltip, "Shift-click to search the AH for it")
         return
     end
     tooltip:AddLine("Craftsman's Writ: " .. item.name, 1, 1, 1)
@@ -351,8 +350,8 @@ local function RowTooltip(tooltip, item)
     end
     if item.have > 0 then Line(tooltip, "Writs in your bags", tostring(item.have)) end
     if item.haveItem and item.haveItem > 0 then Line(tooltip, "Item in your bags", tostring(item.haveItem)) end
-    addon:ShiftClickHint(tooltip, item.have > 0 and "Shift-click to search the AH for the item, again for the writ"
-        or "Shift-click to search the AH for the writ, again for the item")
+    -- The usual order is in the line at the bottom of the window (Legend)
+    if item.have > 0 then addon:ShiftClickHint(tooltip, "Shift-click to search the AH for the item, again for the writ") end
 end
 
 -- Shift-click a row: search the AH for it (or link it in the chat you're
@@ -542,9 +541,12 @@ local function Filters()
     return list
 end
 
+-- Shift-click here, not on every row's hover (user, 2026-12-29)
 local function Legend()
+    local crates = Settings().mode == "crate"
     return {
         { "click", ": item page" },
+        { "shift", crates and ": search the AH" or ": search the AH for the writ, again for the item" },
     }
 end
 

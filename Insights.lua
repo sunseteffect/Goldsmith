@@ -616,7 +616,12 @@ StockValue = function(prof)
                     -- and a sale's cost count it: over the bags alone, 27
                     -- Potion of Zealotry (5 more listed) cost 29.39g here and
                     -- 27.75g in the Break-even column (2026-12-25)
+                    -- Bought ones too, newest first (Hillman's Shoulders said
+                    -- 9s 93c here with 17 bought at 12s, 2026-12-29)
                     cost = addon:GetCraftedCost(itemID)
+                    if cost and name then
+                        cost = addon:CraftedOrBoughtCost(name, itemID, addon:GetHeld(itemID)) or cost
+                    end
                 elseif name then
                     cost = addon:GetOwnCost(name)
                 end
@@ -2809,6 +2814,14 @@ function addon:GetItemDetails(name, itemID)
             d.yours, d.yoursCount = addon:GetCraftedCost(itemID)
             d.yoursSpent = addon:GetCraftedCost(itemID, nil, true)
             d.yoursHeld = addon:GetHeld(itemID)
+            -- Some of the ones you hold bought: those at what you paid
+            if d.yours and d.yoursHeld > 0 then
+                local mixed, _, _, bought, crafted = addon:CraftedOrBoughtCost(name, itemID, d.yoursHeld)
+                if mixed then
+                    d.yours, d.yoursBought, d.yoursCrafted = mixed, bought, crafted
+                    d.yoursSpent = addon:CraftedOrBoughtCost(name, itemID, d.yoursHeld, true)
+                end
+            end
         end
     end
     -- This quality, like the item tooltip (by name if nothing has its ID)

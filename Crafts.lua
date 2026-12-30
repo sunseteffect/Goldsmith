@@ -674,16 +674,21 @@ end
 
 local LABEL, VALUE = { 0.8, 0.8, 0.8 }, { 1, 1, 1 }
 
+-- With Ctrl the keywords are gold and each explanation is indented under
+-- its own: all one grey, "its kind of mushed together hard to find what you
+-- are looking for" (user, 2026-12-29)
+local KEYWORD, WHY_INDENT = { 1, 0.82, 0 }, 12
 local function Line(tooltip, left, right, rightColor)
     local r = rightColor and { addon:Color(rightColor) } or VALUE
-    tooltip:AddDoubleLine(left, right, LABEL[1], LABEL[2], LABEL[3], r[1], r[2], r[3])
+    local l = addon:ExplanationsShown() and KEYWORD or LABEL
+    tooltip:AddDoubleLine(left, right, l[1], l[2], l[3], r[1], r[2], r[3])
 end
 
 -- An explanation: shown only when hover explanations are on, or Ctrl is
 -- held (addon:Explain, Widgets.lua). Numbers and warnings use Note.
 local function Why(tooltip, text, colorName)
     local r, g, b = addon:Color(colorName or "muted")
-    addon:Explain(tooltip, text, r, g, b)
+    addon:Explain(tooltip, text, r, g, b, WHY_INDENT)
 end
 
 local function Note(tooltip, text, colorName)
@@ -907,10 +912,10 @@ local function CraftTooltip(tooltip, item)
         -- With Ctrl: jargon on a first look; the plan shows the mix
         -- (declutter S4, user 2026-12-26)
         addon:ExplainDouble(tooltip, "How", (how or "") .. (info.concentrate and " + concentration" or ""),
-            LABEL[1], LABEL[2], LABEL[3], VALUE[1], VALUE[2], VALUE[3])
+            KEYWORD[1], KEYWORD[2], KEYWORD[3], VALUE[1], VALUE[2], VALUE[3])
         Why(tooltip, info.concentrate
-            and "The mix of material qualities earning the most per concentration point. Open the plan to see it and the others compared."
-            or "The mix of material qualities that reaches this tier for the least gold. Open the plan to see it and the others compared.")
+            and "The mix of qualities earning the most per concentration point. The plan compares them."
+            or "The cheapest mix of qualities that reaches this tier. The plan compares them.")
     end
 
     tooltip:AddLine(" ")
@@ -920,9 +925,9 @@ local function CraftTooltip(tooltip, item)
         -- Forever has no multicraft or resourcefulness: no procs to explain
         -- or a worst case without them (user, 2026-11-18)
         if addon.isForever then
-            Why(tooltip, "Materials for one item: what you paid for ones you hold, otherwise today's AH price.")
+            Why(tooltip, "Materials for one: what you paid for ones you hold, else today's AH price.")
         else
-            Why(tooltip, "Materials for one item: what you paid for ones you hold, otherwise today's AH price. Less what resourcefulness saves on average, spread over the extra items multicraft makes.")
+            Why(tooltip, "Materials for one: what you paid for ones you hold, else today's AH price. Less what resourcefulness saves, spread over multicraft's extra items.")
             Why(tooltip, StatsText(stats))
         end
         local worst = not addon.isForever and addon:WithCharacter(item.charKey, addon.GetWorstCaseCost, addon, recipe, info)
@@ -930,18 +935,18 @@ local function CraftTooltip(tooltip, item)
             -- With Ctrl: Cost and Break-even are the costs to act on
             -- (declutter S3, user 2026-12-26)
             addon:ExplainDouble(tooltip, "Worst case (no procs)", Money(worst),
-                LABEL[1], LABEL[2], LABEL[3], VALUE[1], VALUE[2], VALUE[3])
-            Why(tooltip, "The most the item can cost you: no multicraft, resourcefulness or finishing reagents.")
+                KEYWORD[1], KEYWORD[2], KEYWORD[3], VALUE[1], VALUE[2], VALUE[3])
+            Why(tooltip, "The most it can cost: no multicraft, resourcefulness or finishing reagents.")
         end
     end
     local yours = item.itemID and addon:GetCraftedCost(item.itemID)
     -- Indented under the cost, shorter (user, 2026-12-26)
     Line(tooltip, "    Your latest crafts cost", yours and Money(yours) or "not crafted yet")
     if yours then
-        Why(tooltip, "What the ones you made and still hold cost you, or your newest one if you hold none. Profit on their sale uses this.")
+        Why(tooltip, "The ones you hold, or your newest. A sale's profit uses this, or what you paid for ones bought since.")
     end
     Line(tooltip, "Break-even AH price", Money(info.cost / (1 - AH_CUT)))
-    Why(tooltip, "The lowest price that still covers the cost once the AH takes its 5% cut. The deposit isn't in it: you get that back when it sells, and lose it only if it expires.")
+    Why(tooltip, "Covers the cost after the 5% cut. Not the deposit: you lose that only if it expires.")
     if info.partial then
         Note(tooltip, "Some material costs are unknown, so the real cost is higher and the profit at most this.", "warning")
     end
@@ -961,17 +966,17 @@ local function CraftTooltip(tooltip, item)
             (stale or addon:PriceAdjusted(info.priceNote)) and "warning" or "muted")
         addon:AddPriceNote(tooltip, info.priceNote)
         if info.unconfirmed then Note(tooltip, addon:UnconfirmedPriceText(info), "warning") end
-        Why(tooltip, "The lowest listing, or the usual price when the lowest is far below it (a stray cheap listing) or far above what sells (a shelf price). A ~ before the price means it was adjusted.")
+        Why(tooltip, "The lowest listing. ~ means the usual price instead: the lowest was far below it, or far above what sells.")
         -- Usually next to the price, before the profit (user, 2026-12-26)
         local diff, usual, usualFrom = VsUsual(item)
         if diff then
             Line(tooltip, "Usually", string.format("%s (%s now)", Money(usual), Percent(diff)), diff >= 0.25 and "warning" or nil)
-            Why(tooltip, "From " .. usualFrom .. ". Well above usual, the profit may not last.")
+            Why(tooltip, "From " .. usualFrom .. "." .. (diff >= 0.25 and " Well above usual: the profit may not last." or ""))
         end
         if #ways == 0 then
             Line(tooltip, "Profit each", string.format("%s%s", Signed(info.profit),
                 info.margin and (" (" .. Roi(info.margin) .. " ROI)") or ""), addon:MoneyColor(info.profit))
-            Why(tooltip, "AH price after the 5% cut, minus the cost. ROI is that profit as a share of the cost: 100% doubles your gold.")
+            Why(tooltip, "AH price after the 5% cut, minus the cost. ROI: profit as a share of the cost, 100% doubles your gold.")
         end
     elseif info.doubtPrice then
         Line(tooltip, "AH listing", Money(info.doubtPrice), "dim")
@@ -1000,7 +1005,7 @@ local function CraftTooltip(tooltip, item)
         end
     end
     if #ways > 0 then
-        Why(tooltip, "Profit each way: what it brings, minus the cost. The AH after its 5% cut; disenchanted, the average of what it gives.")
+        Why(tooltip, "Profit each way, after the cost. The AH's 5% cut is off; disenchanting is an average.")
     end
     -- Not from a partial cost: the real profit is lower
     RecipeOnAH(tooltip, item, not info.partial and info.profit or nil)
@@ -1018,7 +1023,7 @@ local function CraftTooltip(tooltip, item)
     elseif sellLevel then
         Line(tooltip, "Sells", addon:SellLevelText(sellLevel) .. " (Goldsmith Data, last 7 days)",
             addon:SellLevelColor(sellLevel))
-        Why(tooltip, "From the region's AH every hour: how often it sells, and how much is listed near the lowest price. Sells: often, with little stock ahead of you. Slow: now and then. Hardly sells: rarely.")
+        Why(tooltip, "From the region's AH every hour. Sells: often, little listed ahead of you. Slow: now and then. Hardly sells: rarely.")
     end
     -- Your own sales say "You sell", as on the item page and the plan:
     -- "Sold per day 1.1 (your sales)" under "Sells" read as the market's
@@ -1030,17 +1035,17 @@ local function CraftTooltip(tooltip, item)
     elseif info.demand then
         Line(tooltip, "Sold per day", string.format("%s (%s)", addon:FormatDemand(info.demand), info.demandSource or "?"),
             addon:DemandColor(info.demand, item.itemID))
-        Why(tooltip, "TSM: average sold per day in your region by TSM users, shared by every seller.")
+        Why(tooltip, "By TSM users in your region, shared by every seller.")
     end
     if info.saleRate then
         Line(tooltip, "Sale rate", addon:FormatSaleRate(info.saleRate) .. " of listings sell",
             addon:SaleRateColor(info.saleRate))
-        Why(tooltip, "TSM: the share of TSM players' auctions that sell. A low rate means listings often sit.")
+        Why(tooltip, "Of TSM users' auctions. Low: listings often sit.")
     end
     local make, makeWhy, batch = MakeCount(item)
     if make and make > 0 then
         Line(tooltip, "Make", string.format("%d (%s)", make, Signed(batch)))
-        Why(tooltip, "How many, as Do this next would: " .. makeWhy .. ".")
+        Why(tooltip, "As Do this next would: " .. makeWhy .. ".")
     elseif make then
         Line(tooltip, "Make", "none yet", "muted")
         Why(tooltip, "Do this next waits: " .. makeWhy .. ".")
@@ -1057,7 +1062,7 @@ local function CraftTooltip(tooltip, item)
         end)
         for _, e in ipairs(where) do Line(tooltip, "   " .. e.name, WhereText(e), "muted") end
         Why(tooltip, item.salvage and ("Of what's salvaged, on all your characters" .. addon:AndWarband() .. ", with your AH listings.")
-            or ("On all your characters" .. addon:AndWarband() .. ", with your AH listings. Listings are read each time you open the AH."))
+            or ("On all your characters" .. addon:AndWarband() .. " and on the AH, as of when you last opened it."))
     end
     -- Listed is the Listed column's, not the hover's (user, 2026-12-26)
 
@@ -1071,7 +1076,7 @@ local function CraftTooltip(tooltip, item)
             Why(tooltip, "The loss spread over the concentration it uses.")
         elseif perPoint then
             Line(tooltip, "Worth", Money(perPoint) .. " per point", "conc")
-            Why(tooltip, "The extra gold concentration earns over making the same thing without it, per point. Compare it between crafts to spend concentration where it pays most.")
+            Why(tooltip, "The extra gold over crafting it without concentration, per point. Spend it where this is highest.")
         end
     end
 
@@ -5096,18 +5101,18 @@ local function Legend(v)
             { "hover", ": how it's worked out" },
         }
     elseif v.salvage.target then
-        return { { "click", "an output: its page" }, { "hover", ": how it's worked out" } }
+        return { { "click", "an output: its page" }, { "shift", "the title: search the AH" }, { "hover", ": how it's worked out" } }
     elseif not v.focus and CraftsShow() == "unlearned" then
         if addon.isForever then
-            return { { "click", "a recipe: its item's page" }, { "right", ": pin where to learn it" }, { "hover", ": skill it needs" } }
+            return { { "click", "a recipe: its item's page" }, { "right", ": pin where to learn it" },
+                { "shift", ": search the AH" }, { "hover", ": skill it needs" } }
         end
-        return { { "click", "a recipe: its item's page" }, { "hover", ": where to learn it" } }
+        return { { "click", "a recipe: its item's page" }, { "shift", ": search the AH" }, { "hover", ": where to learn it" } }
     end
     return {
         { "click", "a craft: plan it" },
         { "right", ": queue or ignore" },
-        { "shift", ": item page" },
-        { "hover", ": how it's worked out" },
+        { "shift", ": item page, or search the AH" },
         { "ctrl", "in a hover: explain" },
     }
 end

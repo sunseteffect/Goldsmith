@@ -1186,7 +1186,7 @@ local HELP = {
         "Key to open Goldsmith",
         "Set key opens the game's Keybindings at Goldsmith's section: click the box next to Show or hide the window and press the key you want.",
         "Goldsmith closes while you do it; press your new key to bring it back.",
-        "More keys are there: Craft next in the queue, Buy next for the queue at the AH, and Open hovered item (hover an item in your bags, the AH or a chat link and press it for the item's page). On WoW Forever also Disenchant the next item: it opens the Disenchant panel, then each press disenchants one.",
+        "More keys are there: Craft next in the queue, Buy next for the queue at the AH, and Open hovered item (hover an item in your bags, the AH or a chat link and press it for the item's page). On WoW Forever also Disenchant next: it opens the Disenchant panel, then each press disenchants one.",
     },
 }
 

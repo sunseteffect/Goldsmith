@@ -24,6 +24,7 @@ end
 addon:SetSetting("tooltips", "full")
 addon.ledger:addCost("Unassigned", "Bench Gloves", 1, 3499, "PURCHASE", GLOVES)
 addon.ledger:addCost("Unassigned", "Bench Cloak", 1, 2000, "PURCHASE", CLOAK)
+bench.world.bags[GLOVES], bench.world.bags[CLOAK] = 1, 1
 
 local shown = Hover(GLOVES, "Bench Gloves")
 bench.Has("in your bags, unbound: break-even", shown, "Break-even on yours")

@@ -173,6 +173,7 @@ bench.Check("level 15: none listed", not anyHigh)
 addon.RefreshWindow()
 bench.Advance(3)
 bench.Has("footer: over your level", table.concat(bench.Screen(), " "), (expert + artisan) .. " over your level: not shown.", true)
+bench.Has("bottom line: shift-click", table.concat(bench.Screen(), " "), "search the AH for the writ, again for the item", true)
 UnitLevel = unitLevel
 
 -- Crates: cost filled, less what it pays, per Favor. Expert: 15 and

@@ -828,7 +828,7 @@ end
 
 -- Where Worth comes from (GetStockValue's worthFrom)
 local WORTH_FROM = {
-    ah = "Worth: today's AH price, after the 5% cut.",
+    ah = "Worth: that, after the 5% cut.",
     vendor = "Worth: what a vendor pays.",
     contents = "Worth: what's inside, on average.",
     cost = "No AH price: worth what it cost you.",
@@ -843,8 +843,10 @@ local function StockTooltip(tooltip, item)
     if item.cost and item.cost > 0 then
         tooltip:AddDoubleLine("Cost you", Money(item.cost) .. " each", 0.8, 0.8, 0.8, 1, 1, 1)
     end
-    local price = item.worthFrom == "ah" and addon:GetMarketPrice(item.itemID)
-    if price then tooltip:AddDoubleLine("AH price", Money(price) .. " each", 0.8, 0.8, 0.8, 1, 1, 1) end
+    -- The price Worth goes by: Hillman's Shoulders said 12s here, worth
+    -- 10s 45c "after the 5% cut" (the lowest was 11s, 2026-12-29)
+    local price = item.worthFrom == "ah" and addon:GetSellNowPrice(item.itemID)
+    if price then tooltip:AddDoubleLine("Lowest on the AH", Money(price) .. " each", 0.8, 0.8, 0.8, 1, 1, 1) end
     tooltip:AddLine(WORTH_FROM[item.worthFrom] or "No price: not counted.", 0.6, 0.6, 0.6, true)
     addon:ClickHint(tooltip, "Click to open its page.")
     addon:ShiftClickHint(tooltip, "Shift-click to search the AH for it (or link it in chat)")
@@ -1449,7 +1451,10 @@ local function CreatePage(parent)
                 local held, count = d.yoursHeld or 0, d.yoursCount or 0
                 local note = "your last crafts, all sold"
                 if (d.have or 0) > 0 then
-                    if count >= held then
+                    if d.yoursBought then
+                        note = d.yoursCrafted == 0 and "what you paid"
+                            or string.format("%d bought, %d crafted", d.yoursBought, d.yoursCrafted)
+                    elseif count >= held then
                         note = held == 1 and "the one you hold" or string.format("average of the %d you hold", held)
                     else
                         note = count == 1 and "your latest craft" or string.format("average of your latest %d crafts", count)
@@ -1943,15 +1948,17 @@ end
 local function Legend(v)
     if v.page.item then
         local legend = {
-            { "hover", "a tile or the chart: details" },
+            { "shift", "the title: search the AH" },
             { "shift", "an item in your bags: look it up here" },
         }
+        if v.page.into and v.page.into:IsShown() then table.insert(legend, 1, { "click", "a craft: plan it" }) end
         -- Forever items have no qualities
         if not addon.isForever then table.insert(legend, 1, { "click", "a quality: its prices" }) end
         return legend
     elseif v.showingList then
         local legend = {
             { "click", "an item: its page" },
+            { "shift", ": search the AH" },
             { "click", "a column: sort" },
         }
         if v.listMode == "cheap" then table.insert(legend, 2, { "right", "a material: stock up" }) end
@@ -1959,6 +1966,7 @@ local function Legend(v)
     end
     return {
         { "click", "an item: its page" },
+        { "right", "one held 7+ days: you keep it" },
         { "shift", "an item in your bags: look it up here" },
     }
 end

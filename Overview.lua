@@ -1735,8 +1735,8 @@ end
 local function Legend()
     return {
         { "click", "a suggestion: its plan" },
-        { "right", "a suggestion: queue it" },
-        { "click", "other characters: their to-do lists" },
+        { "right", ": queue it" },
+        { "click", "a tile or other characters: open it" },
         { "ctrl", "in a hover: explain" },
     }
 end
