@@ -27,6 +27,14 @@ local function Money(copper) return addon:FormatMoney(math.floor((copper or 0) +
 local function Signed(copper) return addon:FormatSignedMoney(math.floor((copper or 0) + 0.5)) end
 local function Items(n) return n .. (n == 1 and " item" or " items") end
 local function Name(itemID) return C_Item.GetItemNameByID(itemID) or ("item " .. itemID) end
+-- A bag item's, with its "of the Owl". Just after a reload its link has an
+-- empty name until the game loads the item (user's screen, 2026-12-29: a
+-- panel of prices without names). nil then, and the game is asked for it.
+local function BagName(item)
+    local name = item.link and item.link:match("%[(.+)%]") or addon:KnownItemName(item.itemID)
+    if name and name ~= "" and name ~= "item " .. item.itemID then return name end
+    if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(item.itemID) end
+end
 
 local function KnowsDisenchant()
     if C_SpellBook and C_SpellBook.IsSpellKnown then
@@ -412,10 +420,10 @@ local function PileRisk(p)
     local profit, salvager, without = PileProfit(p)
     if p.costed <= EXACT then
         local counts = addon:Setting("salvager") == true and not without
-        local from, to, chance = addon:DisenchantSpread(CostedUnits(p), counts, p.paid + (counts and salvager or 0))
-        if from then return from, to, chance end
+        local from, to, chance, under, over = addon:DisenchantSpread(CostedUnits(p), counts, p.paid + (counts and salvager or 0))
+        if from then return from, to, chance, under, over end
     end
-    return profit - swing, profit + swing, addon:LossChance(profit, swing)
+    return profit - swing, profit + swing, addon:LossChance(profit, swing), 0.16, 0.16
 end
 
 -- The pile you've bought so far, on every character, and what these would do
@@ -442,11 +450,7 @@ function addon:DisenchantRiskWith(itemID, gain, swing, count, cost)
         addon:LossChance(profit + gain, math.sqrt(p.squares + count * swing ^ 2)), p.items
 end
 
-local function ChanceText(chance)
-    if chance < 0.02 then return "rarely loses" end
-    if chance > 0.55 then return "mostly loses" end
-    return "loses " .. addon:LossChanceText(chance)
-end
+local function ChanceText(chance) return addon:LossChanceText(chance) .. " risk" end
 
 -- To the silver from 1s up, to the gold from 5g: it's a rough figure
 local function Rough(copper)
@@ -458,27 +462,42 @@ end
 
 local RISKIEST, RISKY_SHARE = 3, 0.1
 local function RiskLines(tooltip, p)
-    local from, to, chance = PileRisk(p)
+    local from, to, chance, under, over = PileRisk(p)
     if not from then return end
     tooltip:AddLine("Luck", 1, 1, 1)
-    tooltip:AddLine(string.format("Two times in three it makes between %s and %s. %s.", Rough(from), Rough(to),
-        chance < 0.02 and "It rarely loses money" or string.format("About %d%% of the time it loses money", math.floor(chance * 100 + 0.5))),
-        0.8, 0.8, 0.8, true)
-    -- What to sell instead, while it's still in your bags
-    local list = {}
+    -- The ends spelled out: "Usually +43s to +10g" read as 10g being
+    -- "insanely lucky" (user, 2026-12-29)
+    tooltip:AddDoubleLine("Less than " .. Rough(from), addon:LossChanceText(under), 0.8, 0.8, 0.8, 1, 1, 1)
+    tooltip:AddDoubleLine("In between", addon:LossChanceText(1 - under - over), 0.8, 0.8, 0.8, 1, 1, 1)
+    tooltip:AddDoubleLine("More than " .. Rough(to), addon:LossChanceText(over), 0.8, 0.8, 0.8, 1, 1, 1)
+    tooltip:AddDoubleLine("Risk of a loss", addon:LossChanceText(chance), 0.8, 0.8, 0.8, 1, 1, 1)
+    -- On Ctrl, what to make of it. Not "save up more": luck evens out over
+    -- every batch, not within one, so nothing's bought just to lower this
+    -- (user, 2026-12-29: "is that even the right thinking to go about fixing
+    -- a risky batch"; "like the casino but we ... on the winning end")
+    addon:Explain(tooltip, "Good deals even out over time, in this batch or the next. Don't buy a weak deal just to lower the risk.", 0.8, 0.8, 0.8)
+    addon:Explain(tooltip, "Too much to lose? Next time, spend less on any one item.", 0.8, 0.8, 0.8)
+    -- What to sell instead, while it's still in your bags: only what the AH
+    -- pays your money back for. Ten wands bought at 1g 90s said to sell them
+    -- for 1g 80s (user's screen, 2026-12-29).
+    local list, ahPays = {}, {}
     for _, e in ipairs(p.items) do
-        if (e.squares or 0) >= p.squares * RISKY_SHARE then table.insert(list, e) end
+        if (e.squares or 0) >= p.squares * RISKY_SHARE and e.costed > 0 then
+            local ah = addon:BestWayOut(e.itemID).ahAny
+            if ah and ah >= e.paid / e.costed then
+                ahPays[e] = ah
+                table.insert(list, e)
+            end
+        end
     end
     table.sort(list, function(a, b) return a.squares > b.squares end)
     if #list == 0 then return end
-    tooltip:AddLine("Most of the risk, and what the AH may pay for one after its cut", 1, 0.82, 0, true)
+    tooltip:AddLine("To lower the risk, sell these instead. The AH may pay, each after its cut:", 1, 0.82, 0, true)
     for i = 1, math.min(#list, RISKIEST) do
         local e = list[i]
-        local ah = addon:BestWayOut(e.itemID).ahAny
-        tooltip:AddDoubleLine("    " .. Name(e.itemID) .. (e.costed > 1 and " x" .. e.costed or ""), ah and "~" .. Money(ah) or "no price",
+        tooltip:AddDoubleLine("    " .. Name(e.itemID) .. (e.costed > 1 and " x" .. e.costed or ""), "~" .. Money(ahPays[e]),
             0.8, 0.8, 0.8, 1, 1, 1)
     end
-    tooltip:AddLine("Sell those instead and the rest is steadier.", 0.6, 0.6, 0.6, true)
 end
 
 local function PileLines(tooltip, p)
@@ -800,11 +819,17 @@ RefreshPanel = function()
     Arm(first)
     button.icon:SetShown(first ~= nil)
     if first then button.icon:SetTexture(first.icon) end
+    local waiting = false
+    local function NameOr(item)
+        local name = BagName(item)
+        if not name then waiting = true end
+        return name or "Loading..."
+    end
     -- Someone else does: that's what to do with them (user, 2026-12-29)
     local who = not can and p.count > 0 and addon:Disenchanter()
     if who == addon:CharKey() then who = nil end
     button.name:SetText(who and "Mail these to " .. (who:match("^([^%s-]+)") or who) or not can and "This character can't disenchant"
-        or first and ((first.link and first.link:match("%[(.-)%]")) or Name(first.itemID)) or p.count > 0 and "None in your bags yet" or "Nothing left worth disenchanting")
+        or first and NameOr(first) or p.count > 0 and "None in your bags yet" or "Nothing left worth disenchanting")
     button.value:SetText(first and can and "~" .. Money(first.value) or "")
 
     local shown = 0
@@ -813,11 +838,20 @@ RefreshPanel = function()
         if item then
             local more = i == LIST_LINES and #items > LIST_LINES + 1
             line.name:SetText(more and string.format("%d more", #items - LIST_LINES)
-                or (item.link and item.link:match("%[(.-)%]")) or Name(item.itemID))
+                or NameOr(item))
             line.value:SetText(more and "" or "~" .. Money(item.value))
             shown = i
         end
         line:SetShown(item ~= nil)
+    end
+
+    -- Names still coming in: again shortly, one at a time
+    if waiting and not panel.nameTimer then
+        panel.nameTimer = true
+        C_Timer.After(0.5, function()
+            panel.nameTimer = nil
+            if panel:IsShown() then RefreshPanel() end
+        end)
     end
 
     local y = LIST_TOP + shown * 16 + (shown > 0 and 6 or 0)
@@ -839,7 +873,7 @@ RefreshPanel = function()
         and string.format("Disenchant profit, %d of %d", p.costed, p.count) or "Disenchant profit", p.costed > 0 and Signed(profit) or "~" .. Money(p.value),
         p.costed > 0 and addon:MoneyColor(profit) or "gold")
     local from, to, chance = PileRisk(p)
-    Place(panel.risk, from ~= nil, from and string.format("Usually %s to %s", Rough(from), Rough(to)) or "",
+    Place(panel.risk, from ~= nil, from and string.format("Unlucky %s, lucky %s", Rough(from), Rough(to)) or "",
         from and ChanceText(chance) or "", chance and chance >= 0.15 and "warning" or "muted", "muted")
     local at = addon:AtSalvager()
     -- Stands out: without one the pile can lose money (user, 2026-12-29)
@@ -994,8 +1028,12 @@ events:SetScript("OnEvent", function(_, event, _, a2, spellID)
         if spellID == DISENCHANT_SPELL then RemindSalvager() end
     elseif event == "UI_ERROR_MESSAGE" then
         local refused = SPELL_FAILED_CANT_BE_DISENCHANTED
-        if refused and lastClick and GetTime() - lastClick.time < 3 and type(a2) == "string"
-            and not (issecretvalue and issecretvalue(a2)) and a2 == refused then
+        -- Or the item by name: "Dreambough Wand is not a valid target"
+        -- (user, 2026-12-29)
+        local name = lastClick and C_Item.GetItemNameByID(lastClick.itemID)
+        if lastClick and GetTime() - lastClick.time < 3 and type(a2) == "string"
+            and not (issecretvalue and issecretvalue(a2))
+            and (refused and a2 == refused or name and name ~= "" and a2:find(name, 1, true)) then
             addon:DisenchantRefused(lastClick.itemID)
             lastClick = nil
             RefreshPanel()

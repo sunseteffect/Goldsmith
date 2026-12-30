@@ -75,13 +75,15 @@ function addon:AddDisenchantFlipLines(tooltip, e, atLeast)
     tooltip:AddDoubleLine("Cheapest", Money(e.low) .. " each", 0.8, 0.8, 0.8, 1, 1, 1)
     tooltip:AddDoubleLine("Disenchants for", "~" .. Money(d.value) .. " each", 0.8, 0.8, 0.8, 1, 1, 1)
     tooltip:AddDoubleLine("Buy them all", Money(e.cost), 0.8, 0.8, 0.8, 1, 1, 1)
-    tooltip:AddDoubleLine("You make about", string.format("%s (%d%%)", Money(e.gain), e.cost > 0 and math.floor(e.gain / e.cost * 100 + 0.5) or 0),
+    -- And each: whether it's worth the clicks (user, 2026-12-29)
+    tooltip:AddDoubleLine("You make about", string.format("%s (%d%%)%s", Money(e.gain), e.cost > 0 and math.floor(e.gain / e.cost * 100 + 0.5) or 0,
+        e.count > 1 and string.format(", %s each", Money(math.floor(e.gain / e.count + 0.5))) or ""),
         0.8, 0.8, 0.8, 0.2, 1, 0.2)
     -- How often it goes wrong (user, 2026-12-29: "any info on the risk when we
-    -- are buying"). Orange from 1 in 4: only worth it in numbers.
+    -- are buying"). Orange from about 22%: only worth it in numbers.
     local function Loses(label, chance)
         if not chance then return end
-        local risky = chance > 1 / 4.5 -- what reads "1 in 4"
+        local risky = chance > 1 / 4.5
         tooltip:AddDoubleLine(label, addon:LossChanceText(chance), 0.8, 0.8, 0.8, 1, risky and 0.6 or 1, risky and 0.2 or 1)
     end
     -- One line to decide on, the rest under Ctrl (user, 2026-12-29: "here is
@@ -92,7 +94,6 @@ function addon:AddDisenchantFlipLines(tooltip, e, atLeast)
     local all = e.count > 1 and addon:LossChance(e.gain, (d.swing or 0) * math.sqrt(e.count)) or one
     local pile, before, after, items = addon:DisenchantRiskWith(e.itemID, e.gain, d.swing or 0, e.count, e.cost)
     if pile then
-        -- In percent: "1 in 7" twice hid what a buy did
         local was, is = string.format("%d%%", before * 100 + 0.5), string.format("%d%%", after * 100 + 0.5)
         local c = was == is and { 1, 1, 1 } or after < before and { 0.2, 1, 0.2 } or { 1, 0.6, 0.2 }
         tooltip:AddDoubleLine(string.format("Risk of a loss, with your %d", pile), was .. " to " .. is, 0.8, 0.8, 0.8, c[1], c[2], c[3])

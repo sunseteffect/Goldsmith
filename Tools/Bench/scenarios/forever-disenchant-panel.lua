@@ -97,8 +97,54 @@ bench.Has("panel: profit", text, "Disenchant profit")
 -- One roll: value 985, paid 500, less nothing for a Salvager (off)
 local sw = addon:DisenchantValue(GREEN).swing
 bench.Near("its swing is counted", pile.squares, sw * sw, 1)
-bench.Has("panel: how far luck goes", text, "Usually ", true)
-bench.Has("and how often it loses", text, "lose", true)
+bench.Has("panel: how far luck goes", text, "Unlucky ", true)
+bench.Has("and how often it loses", text, "% risk", true)
+-- Just after a reload: links with an empty name until the items load
+-- (user's screen, 2026-12-29)
+do
+    local info, byID = C_Container.GetContainerItemInfo, C_Item.GetItemNameByID
+    C_Container.GetContainerItemInfo = function(...)
+        local i = info(...)
+        if i then i.hyperlink = "|cff1eff00|Hitem:" .. i.itemID .. "|h[]|h|r" end
+        return i
+    end
+    C_Item.GetItemNameByID = function() return nil end
+    addon:OpenDisenchant()
+    bench.Has("no names yet: says so", table.concat(bench.Screen(), "\n"), "Loading...", true)
+    C_Container.GetContainerItemInfo, C_Item.GetItemNameByID = info, byID
+    bench.Advance(1)
+    local now = table.concat(bench.Screen(), "\n")
+    bench.HasNot("they're in: names by themselves", now, "Loading...", true)
+    bench.Has("the item's", now, "Bench ", true)
+end
+-- Its hover: sell instead only what the AH pays your money back for
+do
+    local line
+    for _, f in ipairs(bench.wow.frames) do
+        local label = type(rawget(f, "name")) == "table" and f.name.GetText and f.name:GetText()
+        if type(label) == "string" and label:find("Unlucky ", 1, true) then line = f end
+    end
+    local way, single, double = addon.BestWayOut, GameTooltip.AddLine, GameTooltip.AddDoubleLine
+    local function Hover(ah)
+        local out = {}
+        addon.BestWayOut = function() return { ahAny = ah } end
+        GameTooltip.AddLine = function(_, a) table.insert(out, tostring(a)) end
+        GameTooltip.AddDoubleLine = function(_, a, b) table.insert(out, a .. " | " .. b) end
+        line:GetScript("OnEnter")(line)
+        addon.BestWayOut, GameTooltip.AddLine, GameTooltip.AddDoubleLine = way, single, double
+        return table.concat(out, "\n")
+    end
+    bench.Check("the luck line", line ~= nil)
+    bench.Has("its hover", Hover(480), "In between | ", true)
+    bench.Has("and the risk", Hover(480), "Risk of a loss | ", true)
+    bench.HasNot("the advice waits for Ctrl", Hover(480), "Good deals even out", true)
+    local ctrl = IsControlKeyDown
+    IsControlKeyDown = function() return true end
+    bench.Has("Ctrl: what to make of it", Hover(480), "Good deals even out over time", true)
+    IsControlKeyDown = ctrl
+    bench.HasNot("AH pays under the 5s paid: not to sell", Hover(480), "sell these instead", true)
+    bench.Has("AH pays more: to sell", Hover(600), "sell these instead", true)
+end
 bench.Has("panel: Salvager worth placing", text, "Place an Arcane Salvager first")
 bench.Has("panel: take the mail out", text, "Take these out first: 4 in your mail.")
 -- On a character that doesn't disenchant: who to mail them to, and no whole

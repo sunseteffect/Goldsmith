@@ -138,7 +138,8 @@ end
 -- A few together, every roll counted out: the bell curve gave pants that cost
 -- 76s a loss of 1g 23s (user, 2026-12-29: "does the luck calc look ok?").
 -- units: itemIDs, one each. Returns what they make two times in three (from,
--- to) after cost, and how often it's a loss; nil without prices.
+-- to) after cost, how often it's a loss, and how often it's under `from` and
+-- over `to`; nil without prices.
 local SPREAD_STEPS = 600
 function addon:DisenchantSpread(units, salvager, cost)
     local all, most, known = {}, 0, {}
@@ -169,24 +170,24 @@ function addon:DisenchantSpread(units, salvager, cost)
     end
     table.sort(order)
     local from, to, loses, seen = nil, nil, 0, 0
+    local under, over
     for _, at in ipairs(order) do
         local value = at * step - cost
+        local before = seen
         seen = seen + sums[at] / total
         if value < 0 then loses = loses + sums[at] / total end
-        if not from and seen >= 0.16 then from = value end
-        if not to and seen >= 0.84 then to = value end
+        if not from and seen >= 0.16 then from, under = value, before end
+        if not to and seen >= 0.84 then to, over = value, math.max(0, 1 - seen) end
     end
-    return from, to or from, loses
+    return from, to or from, loses, under or 0, over or 0
 end
 
--- "1 in 5", for either
+-- "14%", for either (user, 2026-12-29: "i don't think in 1 in 7 ... like a
+-- percent?")
 function addon:LossChanceText(chance)
-    if chance < 0.02 then return "rarely" end
-    if chance > 0.8 then return "nearly always" end
-    if chance > 0.55 then return "more often than not" end
-    if chance > 0.45 then return "1 in 2" end
-    if chance > 0.365 then return "2 in 5" end
-    return string.format("1 in %d", math.floor(1 / chance + 0.5))
+    if chance < 0.005 then return "under 1%" end
+    if chance > 0.995 then return "over 99%" end
+    return string.format("%d%%", math.floor(chance * 100 + 0.5))
 end
 
 -- Disenchant it, the AH or a vendor: what one is best for. A vendor wins a

@@ -36,6 +36,19 @@ bench.Equal("another price: only what it saw", Find(MOVED) and Find(MOVED).count
 bench.Equal("at the new price", Find(MOVED).low, 150)
 bench.Equal("new on the AH: listed", Find(NEW) and Find(NEW).count, 1)
 
+-- The cheapest sold, or somebody went under it: the rest still counts
+quick[1].minPrice = 120
+Quick()
+bench.Equal("the cheap ones sold: the 3 dearer left", Find(SAME) and Find(SAME).count, 3)
+bench.Check("marked", Find(SAME).counted)
+quick[1].minPrice = 90
+Quick()
+bench.Equal("undercut: one more", Find(SAME) and Find(SAME).count, 24)
+bench.Equal("cheapest is the new one", Find(SAME).low, 90)
+quick[1].minPrice = 100
+Quick()
+bench.Equal("the full scan's own list is untouched", Find(SAME) and Find(SAME).count, 23)
+
 -- Its age
 bench.HasNot("fresh: no age", Text(), "min ago, some", true)
 bench.Advance(5 * 60)

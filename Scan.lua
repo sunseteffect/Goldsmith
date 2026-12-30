@@ -2169,8 +2169,10 @@ function addon:FindVendorFlips(method, books, lots)
         end)
     end
     -- A quick scan sees only each item's cheapest price: a second scan took
-    -- the list from 82g to 8g (user's screen, 2026-12-29). An item still at
-    -- the full scan's price keeps what that one counted.
+    -- the list from 82g to 8g (user's screen, 2026-12-29). So the
+    -- full scan's listings stay, less those under the cheapest price now
+    -- (sold), plus one at that price when it's new. One sold had dropped
+    -- all 202 of Hillman's Shoulders (user's screen, 2026-12-29).
     local function KeepCounts()
         local full = flipFull
         if not full or full.neutral ~= neutralAH or time() - full.time > FLIP_FRESH then
@@ -2191,9 +2193,19 @@ function addon:FindVendorFlips(method, books, lots)
                 i = i + 1
                 local id = ids[i]
                 local rows = full.listings[id]
-                if rows and Lowest(rows) == Lowest(listings[id]) then
-                    listings[id], counted[id] = rows, true
-                    kept[id] = full.lots and full.lots[id]
+                if rows then
+                    local now, was, left = Lowest(listings[id]), Lowest(rows), rows
+                    if now ~= was then
+                        left = {}
+                        for _, r in ipairs(rows) do
+                            if math.floor(r[1] + 0.5) >= now then left[#left + 1] = r end
+                        end
+                        if #left > 0 and Lowest(left) > now then table.insert(left, 1, { now, 1 }) end
+                    end
+                    if #left > 0 then
+                        listings[id], counted[id] = left, true
+                        kept[id] = full.lots and full.lots[id]
+                    end
                 end
             end
             if i < #ids then C_Timer.After(0, Step) return end

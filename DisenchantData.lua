@@ -36,8 +36,24 @@ local BLUE = { { 25, 10978 }, { 30, 11084 }, { 35, 11138 }, { 40, 11139 }, { 45,
 local EPIC_FROM = 40
 local EPIC = { { 45, 11177, 2, 4 }, { 50, 11178, 2, 4 }, { 55, 14343, 2, 4 }, { 60, NEXUS, 1, 1 }, { 999, NEXUS, 1, 2 } }
 
--- Wands enchanters make: the game refuses them
-local NEVER = { [11287] = true, [11288] = true, [11289] = true, [11290] = true, [217287] = true }
+-- Wands enchanters make: the game refuses them. Forever's own from 249144 on:
+-- ten Dreambough Wands (249234) were bought to disenchant on Goldsmith's word
+-- (user, 2026-12-29: "dreambough wand is not a valid target")
+local NEVER = { [11287] = true, [11288] = true, [11289] = true, [11290] = true, [217287] = true,
+    [249144] = true, [249232] = true, [249234] = true, [249237] = true, [249385] = true }
+-- And any other an Enchanting recipe makes, known or not learned yet
+local enchanted, enchantedVersion
+local function MadeByEnchanting(itemID)
+    if not enchanted or enchantedVersion ~= addon.recipesVersion then
+        enchanted, enchantedVersion = {}, addon.recipesVersion
+        for _, list in ipairs({ GoldsmithDB.recipes or {}, GoldsmithDB.unlearned or {} }) do
+            for _, recipe in pairs(list) do
+                if recipe.profession == "Enchanting" and recipe.outputItemID then enchanted[recipe.outputItemID] = true end
+            end
+        end
+    end
+    return enchanted[itemID] == true
+end
 -- Items with a result of their own, seen on Forever: Crude Wax Effigy (3 of 3)
 local SPECIAL = { [247883] = { { 247884, 1, 1, 1 } } }
 -- Weapons 26-30 give Greater Magic Essence on Forever, not the wiki's
@@ -124,8 +140,8 @@ end
 -- disenchanted. nil, true: the game hasn't loaded the item yet, ask again.
 function addon:ItemDisenchantOdds(itemID)
     local mine = addon:DisenchantDB()
-    if NEVER[itemID] or mine.refused[itemID] then return nil end
     local learned = mine.learned[itemID]
+    if NEVER[itemID] or mine.refused[itemID] or not learned and MadeByEnchanting(itemID) then return nil end
     if SPECIAL[itemID] or (learned and learned.odds) then
         local quality, itemLevel = Details(itemID)
         if not (quality and itemLevel) then return nil, true end

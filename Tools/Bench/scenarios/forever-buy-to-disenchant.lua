@@ -84,11 +84,12 @@ bench.Has("hover, no pile: one line", Hover(Flips({ [ARMOR] = { { 500, 1 } } })[
 bench.HasNot("the rest under Ctrl", Hover(Flips({ [ARMOR] = { { 500, 1 } } })[ARMOR]), "Loses money", true)
 local plainExtra = addon.TooltipExtra
 addon.TooltipExtra = function() return true end
-bench.Has("hover: one", Hover(Flips({ [ARMOR] = { { 500, 1 } } })[ARMOR]), "Loses money | 2 in 5", true)
+bench.Has("hover: one", Hover(Flips({ [ARMOR] = { { 500, 1 } } })[ARMOR]), "Loses money | 38%", true)
 local many = Hover(Flips({ [ARMOR] = { { 500, 40 } } })[ARMOR])
-bench.Has("hover: one of many", many, "One loses money | 2 in 5", true)
-bench.Has("hover: all of them", many, "All 40 together | rarely", true)
--- Orange as soon as it reads "1 in 4" (user, 2026-12-29: a white one at 24%)
+bench.Has("hover: profit each too", many, string.format(", %s each", addon:FormatMoney(math.floor(Flips({ [ARMOR] = { { 500, 40 } } })[ARMOR].gain / 40 + 0.5))), true)
+bench.Has("hover: one of many", many, "One loses money | 38%", true)
+bench.Has("hover: all of them", many, "All 40 together | under 1%", true)
+-- Orange from about 22% (user, 2026-12-29: a white one at 24%)
 local realChance = addon.DisenchantLossChance
 local function Orange(chance)
     addon.DisenchantLossChance = function() return chance end
@@ -100,9 +101,9 @@ local function Orange(chance)
     return text, green == 0.6
 end
 local text, orange = Orange(0.23)
-bench.Check("23%: 1 in 4, orange", text == "1 in 4" and orange, text)
+bench.Check("23%: orange", text == "23%" and orange, text)
 text, orange = Orange(0.21)
-bench.Check("21%: 1 in 5, white", text == "1 in 5" and not orange, text)
+bench.Check("21%: white", text == "21%" and not orange, text)
 
 -- With what you've bought so far (user, 2026-12-29: "i buy over a span of
 -- time"): on every character of this side, not the other's
@@ -133,7 +134,10 @@ bench.Check("three more alike: safer", after < before, before .. " > " .. after)
 bench.Has("hover: now", Hover(three), string.format("Risk of a loss, with your 10 | %d%% to %d%%", before * 100 + 0.5, after * 100 + 0.5), true)
 -- A few: every roll counted out. One dust or two at 4s 11c, an essence or
 -- two, a shard: bought at 7s, one dust (37.5%) is a loss of 2s 89c
-local from, to, loses = addon:DisenchantSpread({ ARMOR }, false, 700)
+local from, to, loses, under, over = addon:DisenchantSpread({ ARMOR }, false, 700)
+bench.Check("the ends: 16% at most each", under <= 0.16 and over <= 0.16, under .. " " .. over)
+local _, _, _, u10, o10 = addon:DisenchantSpread({ ARMOR, ARMOR, ARMOR, ARMOR, ARMOR, ARMOR, ARMOR, ARMOR, ARMOR, ARMOR }, false, 7000)
+bench.Check("ten: near 16% each", u10 > 0.12 and o10 > 0.12, u10 .. " " .. o10)
 bench.Near("one: the usual worst is one dust", from, 411 - 700, 1)
 bench.Near("one: how often it loses", loses, 0.375, 0.001)
 bench.Check("never loses more than it cost", from > -700)
