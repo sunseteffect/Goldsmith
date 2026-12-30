@@ -6,6 +6,8 @@ local db = bench.LoadSaved()
 db.queues["Mysticmead-Sargeras"] = { { recipeID = 1226197, quantity = 8, made = 0, added = os.time() } }
 local addon = bench.Login("Mysticmead", { db = db })
 local realDB = GoldsmithDB
+-- Planned once first: planning marks a new entry wasProfitable, tour or not
+addon:BuildQueue(addon.charKey)
 -- Stamped when your bags are counted again after the tour (the counts
 -- themselves must match)
 local function WithoutStamps(t)

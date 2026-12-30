@@ -603,7 +603,16 @@ local function BankSlots()
     for _, id in ipairs(ids) do table.insert(slots, { itemID = id, stackCount = world.bank[id] }) end
     return slots
 end
+-- The warband bank's one tab (bag 12), from world.warband
+local function WarbandSlots()
+    local slots, ids = {}, {}
+    for id, n in pairs(world.warband) do if n > 0 then table.insert(ids, id) end end
+    table.sort(ids)
+    for _, id in ipairs(ids) do table.insert(slots, { itemID = id, stackCount = world.warband[id] }) end
+    return slots
+end
 local function SlotAt(bag, slot)
+    if bag == 12 then return world.bankOpen and WarbandSlots()[slot] or nil end
     if bag == -1 then return world.bankOpen and BankSlots()[slot] or nil end
     if bag ~= 0 then return nil end
     local s = world.splits[slot]
@@ -675,6 +684,7 @@ C_Container = {
     GetContainerNumSlots = function(bag)
         if bag == 0 then return NumSlots() end
         if bag == -1 and world.bankOpen then return #BankSlots() + 8 end
+        if bag == 12 and world.bankOpen then return #WarbandSlots() + (world.warbandFull and 0 or 8) end
         return 0
     end,
     GetContainerItemInfo = function(bag, slot)
@@ -691,25 +701,45 @@ C_Container = {
     PickupContainerItem = function(bag, slot)
         Record("PickupContainerItem", bag, slot)
         local s = SlotAt(bag, slot)
+        -- Into the warband bank: the bags drop at once, both told a moment later
+        if bag == 12 and world.cursor and (not s or s.itemID == world.cursor.itemID) then
+            local c = world.cursor
+            world.warband[c.itemID] = (world.warband[c.itemID] or 0) + c.count
+            world.bags[c.itemID] = world.bags[c.itemID] - c.count
+            world.cursor = nil
+            C_Timer.After(0.2, function() _G.BenchFire("BAG_UPDATE_DELAYED") end)
+            return
+        end
+        -- Out of it: into an empty slot or onto a stack of the same
+        if bag == 0 and world.cursor and world.cursor.bag == 12 and (not s or s.itemID == world.cursor.itemID) then
+            local c = world.cursor
+            world.warband[c.itemID] = world.warband[c.itemID] - c.count
+            world.bags[c.itemID] = (world.bags[c.itemID] or 0) + c.count
+            world.cursor = nil
+            C_Timer.After(0.2, function() _G.BenchFire("BAG_UPDATE_DELAYED") end)
+            return
+        end
         if world.cursor and not s and bag == 0 then
             world.splits[slot] = { world.cursor.itemID, world.cursor.count, world.clock + 0.2 }
             world.cursor = nil
             C_Timer.After(0.2, function() _G.BenchFire("BAG_UPDATE_DELAYED") end)
             return
         end
-        world.cursor = s and { itemID = s.itemID, count = s.stackCount, slot = s.split and slot or nil } or nil
+        world.cursor = s and { itemID = s.itemID, count = s.stackCount, slot = s.split and slot or nil, bag = bag } or nil
     end,
     -- On the cursor, but the game still thinks of it as the stack it came
     -- from: attached to a mail straight away, the whole stack goes in
     SplitContainerItem = function(bag, slot, n)
         Record("SplitContainerItem", bag, slot, n)
         local s = SlotAt(bag, slot)
-        world.cursor = s and { itemID = s.itemID, count = math.min(n, s.stackCount), wholeStack = s.stackCount } or nil
+        world.cursor = s and { itemID = s.itemID, count = math.min(n, s.stackCount), bag = bag, wholeStack = s.stackCount } or nil
     end,
     UseContainerItem = function(bag, slot) Record("UseContainerItem", bag, slot) end,
     GetBagName = function() return "Bag" end,
 }
-C_Bank = { FetchDepositedMoney = function() return world.warbandMoney or 0 end, CanUseBank = function() return false end }
+C_Bank = { FetchDepositedMoney = function() return world.warbandMoney or 0 end, CanUseBank = function() return world.bankOpen and not world.noWarband end,
+    FetchPurchasedBankTabIDs = function(kind) return kind == 2 and { 12 } or {} end,
+    IsItemAllowedInBankType = function(_, loc) return not world.bound[loc.itemID] end }
 C_PlayerInteractionManager = { IsInteractingWithNpcOfType = function() return false end }
 C_TooltipInfo = setmetatable({}, { __index = function() return function() return { lines = {} } end end })
 TooltipDataProcessor = { AddTooltipPostCall = function() end }

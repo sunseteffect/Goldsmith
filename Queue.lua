@@ -604,6 +604,7 @@ local function SalvagePlan(row, salvageRows, useOnHand, pool)
         have = math.max(held - (pool[itemID] or 0), 0)
         have = math.min(have, remaining)
         pool[itemID] = (pool[itemID] or 0) + have
+        addon:NoteSalvaged(pool, itemID, have)
     end
     local perCast = s and s.perCast or 1
     local casts = remaining / math.max(s and s.inputPerCast or perCast, 0.01)
@@ -982,11 +983,14 @@ end
 -- what you hold (q.pool), less what's in your bags and mailbox. Returns
 -- { { itemID, name, quantity } } by name (KnownItemName: "Bank: 3 item
 -- 1705" until the game had loaded Lesser Moonstone; user, 2026-12-27).
+-- Retail crafts from the bank, but mills, prospects and crushes from your
+-- bags only: just what's salvaged (user, 2026-12-30: 140 Tranquility Bloom
+-- put in the warband bank, and the button only said "In the bank").
 function addon:QueueFromBank(q)
     local list = {}
     -- With the bank left out, nothing is counted from it to take out
-    if not (addon.isForever and q and q.mine and q.pool) or not addon:UsesBank(addon.charKey) then return list end
-    for itemID, used in pairs(q.pool) do
+    if not (q and q.mine and q.pool) or not addon:UsesBank(addon.charKey) then return list end
+    for itemID, used in pairs(addon.isForever and q.pool or addon:SalvagedFrom(q.pool)) do
         if used > 0 then
             local all = C_Item.GetItemCount(itemID, true, false, true, true) or 0
             local bags = C_Item.GetItemCount(itemID) or 0

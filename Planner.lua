@@ -1037,11 +1037,24 @@ local function BuildNode(itemID, name, need, depth, ctx, quality, gold)
         -- Each mill uses a fixed number of herbs (10 in Midnight), so you
         -- need whole mills' worth
         local herbs = casts * perCast
-        table.insert(node.children, BuildNode(best.herbID, best.herbName, herbs, depth + 1, ctx))
+        local child = BuildNode(best.herbID, best.herbName, herbs, depth + 1, ctx)
+        if best.elsewhere == nil then addon:NoteSalvaged(ctx.pool, best.herbID, child.have) end
+        table.insert(node.children, child)
     end
     if onPath then ctx.path[itemID] = nil end
     return node
 end
+
+-- What a queue salvages of what you hold, by its pool: { [itemID] = count }.
+-- Salvaging takes items in your bags only, on retail too, where crafting
+-- reaches the bank (Queue.lua's QueueFromBank).
+local salvaged = setmetatable({}, { __mode = "k" })
+function addon:NoteSalvaged(pool, itemID, count)
+    if not pool or not count or count <= 0 then return end
+    salvaged[pool] = salvaged[pool] or {}
+    salvaged[pool][itemID] = (salvaged[pool][itemID] or 0) + count
+end
+function addon:SalvagedFrom(pool) return pool and salvaged[pool] or {} end
 
 -- Salvages needed to get `need` items at `perCast` on average, even in a
 -- bad run. Each salvage's yield is taken to spread SALVAGE_SPREAD of its

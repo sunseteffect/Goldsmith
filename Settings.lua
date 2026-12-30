@@ -2250,7 +2250,7 @@ local HELP_SECTIONS = {
     { "Getting to the AH and the mailbox",
       "Hold Alt and Goldsmith fades almost away: clicks go through it, so you can click the auctioneer or the mailbox behind it without moving the window. Let go and it's back. Pick another key in Settings > Keys. The game's Interact key works too: turn on Options > Gameplay > Controls > Enable Interact Key, bind Interact with Target in Keybindings, and press it beside the auctioneer or a mailbox." },
     { "At the AH, vendors and the mailbox",
-      "At the AH, Goldsmith's panel scans prices and Buy next buys what the queue needs, one click per item; tick All queues to shop for every character. It asks twice when a craft would lose money. When you post, the AH's sell screen shows your break-even and the profit each at the price you type. At a vendor, its panel buys the vendor materials. At the mailbox, a panel lists what to send each character: click once to fill in the mail, again to send it. Collecting AH sales says what each sold for, then the total; History has each sale's profit. Drag a panel or notice by its move icon; right-click the icon to put it back." },
+      "At the AH, Goldsmith's panel scans prices and Buy next buys what the queue needs, one click per item; tick All queues to shop for every character. It asks twice when a craft would lose money. When you post, the AH's sell screen shows your break-even and the profit each at the price you type. At a vendor, its panel buys the vendor materials. At the mailbox, a panel lists what to send each character: click once to fill in the mail, again to send it. At the bank, a panel puts it in the warband bank instead. Collecting AH sales says what each sold for, then the total; History has each sale's profit. Drag a panel or notice by its move icon; right-click the icon to put it back." },
     { "Sales outside the AH",
       "Items you sell to a player for gold in the trade window count as sales: in your profit, with no AH cut. Items you get in the trade count at their AH price. Trades with your own characters and enchants for a tip don't count. Hover a sale in History to see who bought it." },
     { "In the game's windows",
@@ -2269,6 +2269,14 @@ local HELP_SECTIONS = {
       "Everything is in the window; commands are for checking what Goldsmith recorded. /gsm help lists them all, for example /gsm cooldowns (every craft cooldown it's found, and what the game reports), /gsm recipes and /gsm milling. The buttons below bring back the getting started checklist and the tour." },
 }
 
+-- Forever only (its text is in FOREVER_HELP), after "At the AH, vendors
+-- and the mailbox"
+if addon.isForever then
+    for i, section in ipairs(HELP_SECTIONS) do
+        if section[1] == "Sales outside the AH" then table.insert(HELP_SECTIONS, i, { "Disenchanting", "" }) break end
+    end
+end
+
 -- Forever's own text for sections that talk about Midnight-only things
 -- (Goldsmith Data's region prices, concentration, material qualities,
 -- crafting orders). By heading; the rest read the same in both games.
@@ -2276,7 +2284,8 @@ local FOREVER_HELP = {
     ["At the AH, vendors and the mailbox"] = "At the AH, Goldsmith's panel scans prices and Buy next buys what the queue needs, one click per item; tick All queues to shop for every character. It asks twice when a craft would lose money. When you post, the AH's sell screen shows your break-even and the profit each at the price you type. At a vendor, its panel buys the vendor materials. At the mailbox, a panel lists what to send each character: click once to fill in the mail, again to send it.\n\nForever crafts from your bags only. The Queue tab says what to take out of the bank for the whole queue, and at the bank a panel lists it: Take all moves just that much into your bags. To leave the bank alone and buy fresh instead, turn off Settings > Buy next > Use what's in the bank.\n\nDrag a panel or notice by its move icon; right-click the icon to put it back.",
     ["Getting started"] = "Open each profession once on every crafter (press K) so Goldsmith loads its recipes. Then open the auction house and press Scan the AH: Forever's prices come from your own scans. From then on, purchases, sales, crafts and AH deposits are recorded by themselves.",
     ["In the game's windows"] = "Under the reagents in a profession window, Goldsmith shows what your materials cost and the profit, the same as on Crafts; hover it for the breakdown.",
-    ["Sales outside the AH"] = "Items you sell to a player for gold in the trade window count as sales: in your profit, with no AH cut. Items you get in the trade count at their AH price. Trades with your own characters and enchants for a tip don't count. AH purchases you sell to a vendor count too, under From vendor flips in Stats.\n\nBuy to vendor lists items selling under vendor price for 5 minutes after a scan. Click one to load it, click again to buy it at the scan's price.\n\nItem auctions need whole silver: the AH drops a price with copper in it, and Goldsmith tells you.",
+    ["Sales outside the AH"] = "Items you sell to a player for gold in the trade window count as sales: in your profit, with no AH cut. Items you get in the trade count at their AH price. Trades with your own characters and enchants for a tip don't count. AH purchases you sell to a vendor count too, under From vendor flips in Stats.\n\nBuy under value, on the AH panel after a scan, lists what costs less than it's worth: V to sell to a vendor, DE to disenchant, AH to sell at your own AH. Click one to load it, click again to buy it at the scan's price. Its cog opens its settings.\n\nItem auctions need whole silver: the AH drops a price with copper in it, and Goldsmith tells you.",
+    ["Disenchanting"] = "/gsm de opens the disenchant panel: the gear in your bags worth more disenchanted, what the pile usually makes and the chance it loses money. Click, or press your key, to disenchant the next one; right-click to keep an item or set the key. Gear on other characters: the bank panel takes it out and the mailbox panel sends it to your enchanter.\n\nCrafts marked DE make more disenchanted than sold. To go by the AH only, turn off Settings > Suggestions > Crafts to disenchant.",
     ["If you already use TSM"] = "Not needed: Goldsmith scans the AH itself. If TSM works in Forever and is installed, Goldsmith uses its prices between your scans.",
     ["Item tooltips"] = "Show your cost, profit and break-even price. Hold Shift for each material's cost. A Waylaid Crate's says what filling it costs at today's prices, each way cheapest first. A Craftsman's Writ's says what completing it costs, the rep and where it's handed in. Settings > Item tooltips makes them shorter or turns them off.",
 }

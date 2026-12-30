@@ -15,6 +15,20 @@ local UI = addon.UI
 -- true shows only in WoW Forever.
 local NEWS = {
     {
+        key = "2.12.0",
+        title = "What's new in Goldsmith 2.12",
+        items = {
+            { "Buy under value", "After a scan, the AH panel lists what costs less than it's worth: to sell to a vendor or disenchant.", forever = true },
+            { "Disenchanting", "/gsm de: the gear worth disenchanting, what it usually makes, and one click or key for the next.", forever = true },
+            { "Where to learn it", "Crafts > Not learned yet: right-click a recipe to pin its trainer or vendor on your map.", forever = true },
+            { "Before crafting", "The queue panel lists your stops first: AH, mailbox, bank, vendor. Tick Directions to pin the next one." },
+            { "Warband bank", "At the bank, one click puts in what your other characters' queues need.", retail = true },
+            { "Your picks stick", "Right-click a material in a plan to buy or craft it: every plan remembers. Or always buy: Settings > Suggestions > Make materials when it saves." },
+            { "Pick dates", "History: click Any date for one day or a range." },
+            { "Export", "Settings > History: every sale, purchase and deposit for Excel or Google Sheets." },
+        },
+    },
+    {
         key = "2.11.0",
         title = "What's new in Goldsmith 2.11",
         items = {
@@ -193,7 +207,7 @@ function addon:ShowNews()
     box.title:SetText(news.title)
     local items = {}
     for _, item in ipairs(news.items) do
-        if not item.forever or addon.isForever then table.insert(items, item) end
+        if (not item.forever or addon.isForever) and not (item.retail and addon.isForever) then table.insert(items, item) end
     end
     local y = -48
     for i, item in ipairs(items) do

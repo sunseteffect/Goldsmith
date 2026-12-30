@@ -13,6 +13,8 @@ addon.ledger:addCost("Unassigned", "Bench Posted", 1, 100, "DEPOSIT", 990402)
 text = addon:ExportCsv()
 bench.Has("a purchase", { text }, "purchase,Bench Bought", true)
 bench.Has("a deposit", { text }, "deposit,Bench Posted", true)
+-- Not on History, whose own date picker would be found first
+GoldsmithDB.ui2.tab = "overview"
 addon:ToggleWindow()
 bench.Advance(2)
 addon:ShowSettings()

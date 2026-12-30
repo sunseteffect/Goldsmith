@@ -209,6 +209,18 @@ local function SplitNext(state)
     C_Timer.After(SPLIT_CHECK, Check)
 end
 
+-- Nothing of a job in your bags yet: what to do first, else nil. The button
+-- offered to fill in a mail with everything still in the mailbox (user,
+-- 2026-12-30: "it says fill but i haven't grabbed the items yet").
+local function NotYet(job)
+    local inMail = false
+    for _, it in ipairs(job.items) do
+        if (C_Item.GetItemCount(it.itemID, false, false, true, false) or 0) > 0 then return nil end
+        inMail = inMail or addon:InMailCount(it.itemID) > 0
+    end
+    return inMail and "Take them out of your mail first" or "Get them from your bank first"
+end
+
 -- First click: the mail, filled in
 local function Fill(job)
     if addon:TourBlocks("fill in a mail") then return end
@@ -328,7 +340,7 @@ local function CreatePanel()
                 if ready then TakeOut() end
                 return
             end
-            if ready then Send(job) else Fill(job) end
+            if ready then Send(job) elseif not NotYet(job) then Fill(job) end
         end)
         UI.SetTooltip(row.button, function(tooltip)
             local job = jobs[i]
@@ -340,7 +352,7 @@ local function CreatePanel()
             if filled and filled.key == job.key then
                 addon:Explain(tooltip, "Check what's in the mail above, then click to send it. Right-click to take the items out again.",
                     0.6, 0.6, 0.6, true)
-            else
+            elseif not NotYet(job) then
                 addon:Explain(tooltip, "First click fills in the mail and shows what's in it; check it, then click again to send it.",
                     0.6, 0.6, 0.6, true)
             end
@@ -396,11 +408,12 @@ Update = function()
             else
                 row.attached:Hide()
             end
-            row.button:SetLabel(splitting and splitting.job.key == job.key and "Filling in..."
+            local notYet = not ready and not splitting and NotYet(job)
+            row.button:SetLabel(notYet or splitting and splitting.job.key == job.key and "Filling in..."
                 or sending and ready and "Sending..."
                 or ready and ("Send to " .. job.name)
                 or ("Fill in a mail to " .. job.name))
-            row.button.label:SetTextColor(addon:Color(ready and "gold" or "text"))
+            row.button.label:SetTextColor(addon:Color(ready and "gold" or notYet and "muted" or "text"))
             row.button:ClearAllPoints()
             row.button:SetPoint("TOPLEFT", 10, -y)
             row.button:Show()
