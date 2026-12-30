@@ -137,6 +137,11 @@ local function LoadSaved()
     -- sales from four scenarios (2026-11-14): scenarios start with every
     -- expansion showing
     if saved and saved.ui2 then saved.ui2.expansions = nil end
+    -- The profession filter too, and each character's faction: the bench
+    -- plays Horde, and an Alliance character logged into broke the ones
+    -- that mail or make things for them (2026-12-30)
+    if saved and saved.ui2 then saved.ui2.profession = nil end
+    for _, c in pairs(saved and saved.characters or {}) do c.faction = nil end
     return saved
 end
 B.LoadSaved = LoadSaved

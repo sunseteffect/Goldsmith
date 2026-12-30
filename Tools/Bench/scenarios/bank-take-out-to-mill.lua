@@ -14,6 +14,10 @@ for _, id in ipairs(HERBS) do world.warband[id], GoldsmithDB.warbandStock[id] = 
 local change = {}
 for _, id in ipairs(HERBS) do change[id] = 0 end
 change[HERBS[1]] = 24
+-- No ink or pigment left from your own crafting: nothing to mill then
+for _, id in ipairs({ 245801, 245805, 245807, 245865, 245803, 245867 }) do
+    change[id], world.bank[id], world.warband[id] = 0, nil, nil
+end
 bench.SetBags(change)
 addon:DataChanged()
 local function List()

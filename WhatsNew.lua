@@ -19,7 +19,7 @@ local NEWS = {
         title = "What's new in Goldsmith 2.12",
         items = {
             { "Buy under value", "After a scan, the AH panel lists what costs less than it's worth: to sell to a vendor or disenchant.", forever = true },
-            { "Disenchanting", "/gsm de: the gear worth disenchanting, what it usually makes, and one click or key for the next.", forever = true },
+            { "Disenchanting", "A panel with the gear worth disenchanting and what it usually makes; one click for the next. It opens when you place an Arcane Salvager, from Do this next, or with /gsm de.", forever = true },
             { "Where to learn it", "Crafts > Not learned yet: right-click a recipe to pin its trainer or vendor on your map.", forever = true },
             { "Before crafting", "The queue panel lists your stops first: AH, mailbox, bank, vendor. Tick Directions to pin the next one." },
             { "Warband bank", "At the bank, one click puts in what your other characters' queues need.", retail = true },
