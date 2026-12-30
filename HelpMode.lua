@@ -191,7 +191,7 @@ end
 TAB_PARTS.trade = function(list)
     local view = Screen("trade")
     if not view then return end
-    Add(list, "Show", "Craftsman's Writs or Waylaid Crates. Writs this character has done, or is too low for, aren't listed.", view.mode)
+    Add(list, "Show", "Craftsman's Writs or Waylaid Crates. Writs this character has done, or is too low for, aren't listed. One still there that you've done? Right-click it > Already done; tick Show done to put it back.", view.mode)
     Add(list, "Group by",
         "Writs by hand-in zone, or by area (zones next to each other), to do several in one trip.", view.group)
     Add(list, "Hide zones over my level", "Leaves out writs handed in where you can't go yet.", view.hideHigh)

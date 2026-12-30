@@ -580,9 +580,25 @@ local WRIT_QUESTS = {
 }
 WRIT_QUESTS["Pearl-handled Dagger"] = WRIT_QUESTS["Pearl-Handled Dagger"]
 
--- Whether you've done a writ: turned in on this character, or the game
--- says its quest is done here
+-- Marked "Already done" on the Trade company tab, for this character: one
+-- done before Goldsmith watched, whose quest number is wrong or missing
+-- (user, 2026-12-30). GoldsmithDB.writsMarked[charKey][name] = time
+function addon:WritMarked(name)
+    local mine = GoldsmithDB.writsMarked and GoldsmithDB.writsMarked[addon.charKey]
+    return mine ~= nil and mine[name] ~= nil
+end
+function addon:MarkWrit(name, on)
+    if not addon.charKey then return end
+    GoldsmithDB.writsMarked = GoldsmithDB.writsMarked or {}
+    local mine = GoldsmithDB.writsMarked[addon.charKey] or {}
+    GoldsmithDB.writsMarked[addon.charKey] = mine
+    mine[name] = on and time() or nil
+end
+
+-- Whether you've done a writ: marked so, turned in on this character, or
+-- the game says its quest is done here
 function addon:WritDone(name)
+    if addon:WritMarked(name) then return true end
     local entry = GoldsmithDB.writHandIns and GoldsmithDB.writHandIns[name]
     if entry and entry.done and addon.charKey and entry.done[addon.charKey] then return true end
     local questID = (entry and entry.questID) or WRIT_QUESTS[name]

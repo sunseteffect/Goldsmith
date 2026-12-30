@@ -210,6 +210,11 @@ end
 local function FillHeader(row, g)
     local c = row.cells
     for _, cell in pairs(c) do cell:SetText("") end
+    if g.doneHead then
+        c.name:SetText("Done on this character")
+        c.name:SetTextColor(addon:Color("muted"))
+        return
+    end
     c.name:SetText(addon:HandInText({ zone = g.zone, low = g.hand and g.hand.low, high = g.hand and g.hand.high }))
     c.name:SetTextColor(addon:ZoneLevelColor(g.hand))
     if g.area then c.name:SetTextColor(addon:Color("gold")) end
@@ -284,6 +289,14 @@ end
 
 local function FillRow(row, item)
     if item.header then return FillHeader(row, item) end
+    if item.done then
+        for _, cell in pairs(row.cells) do cell:SetText("") end
+        row.cells.name:SetText("   " .. item.name)
+        row.cells.name:SetTextColor(addon:Color("dim"))
+        row.cells.level:SetText(item.level or "?")
+        row.cells.level:SetTextColor(addon:Color("dim"))
+        return
+    end
     if item.kind == "crate" then return FillCrate(row, item) end
     return FillWrit(row, item)
 end
@@ -293,6 +306,20 @@ local function Line(tooltip, left, right, r, g, b)
 end
 
 local function RowTooltip(tooltip, item)
+    if item.doneHead then
+        tooltip:AddLine("Done on this character", 1, 1, 1)
+        tooltip:AddLine("A writ can be turned in once per character.", 0.8, 0.8, 0.8, true)
+        return
+    end
+    if item.done then
+        tooltip:AddLine("Craftsman's Writ: " .. item.name, 1, 1, 1)
+        if addon:WritMarked(item.name) then
+            tooltip:AddLine("You marked it already done. Right-click to put it back.", 0.8, 0.8, 0.8, true)
+        else
+            tooltip:AddLine("Turned in on this character.", 0.8, 0.8, 0.8, true)
+        end
+        return
+    end
     if item.header then
         tooltip:AddLine(addon:HandInText({ zone = item.zone, low = item.hand and item.hand.low,
             high = item.hand and item.hand.high }), 1, 1, 1)
@@ -376,6 +403,21 @@ local function ShiftClickRow(item)
     return true
 end
 
+-- Right-click a writ: Already done, or put back one you marked. One the
+-- game says is done stays done.
+local function WritMenu(item)
+    if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
+    local marked = addon:WritMarked(item.name)
+    if item.done and not marked then return end
+    MenuUtil.CreateContextMenu(UIParent, function(_, root)
+        root:CreateTitle(item.name)
+        root:CreateButton(marked and "Not done yet" or "Already done", function()
+            addon:MarkWrit(item.name, not marked)
+            addon.RefreshWindow()
+        end)
+    end)
+end
+
 local function Create(parent)
     view = {}
     view.mode = UI.Dropdown(parent, 150, function(root)
@@ -419,12 +461,27 @@ local function Create(parent)
         tooltip:AddLine("Only what you can buy today: the writ or crate and what it needs have a price.")
     end)
 
+    -- There once something is done: ones you marked can be put back
+    view.showDone = UI.Checkbox(parent, "Show done", function(checked)
+        Settings().showDone = checked or nil
+        addon.RefreshWindow()
+    end)
+    view.showDone:SetPoint("LEFT", view.hideUnpriced, "RIGHT", 16, 0)
+    UI.SetTooltip(view.showDone, function(tooltip)
+        tooltip:AddLine("Show done", 1, 1, 1)
+        tooltip:AddLine("Lists the writs this character has done, at the bottom. Right-click one you marked to put it back.", 0.8, 0.8, 0.8, true)
+    end)
+
     view.list = UI.List(parent, {
         columnsKey = function() return "trade-" .. Settings().mode end,
         fill = FillRow,
         tooltip = RowTooltip,
-        onClick = function(item)
+        onClick = function(item, button)
             if item.header then return end
+            if button == "RightButton" then
+                if item.kind == "writ" then WritMenu(item) end
+                return
+            end
             if IsShiftKeyDown() and ShiftClickRow(item) then return end
             if item.kind == "crate" then
                 if item.crateID then addon:OpenItem("Waylaid Crate: " .. item.name, item.crateID) end
@@ -466,11 +523,12 @@ function addon:TradeTabRows()
     local mode = s.mode
     local rows = mode == "crate" and addon:CrateRows() or addon:WritRows()
     local mine = UnitLevel("player") or 0
-    local shown = {}
+    local shown, doneRows = {}, {}
     local priced, done, locked = 0, 0, 0
     for _, row in ipairs(rows) do
         if row.done then
             done = done + 1
+            table.insert(doneRows, row)
         elseif row.minLevel and mine < row.minLevel then
             locked = locked + 1
         else
@@ -481,9 +539,16 @@ function addon:TradeTabRows()
     end
     local sort = s.sort[mode] or { key = "per", desc = false }
     if mode == "writ" and s.group then
-        return Grouped(shown, sort.key, sort.desc, s.group == "area"), sort, #rows - done - locked, priced, done, locked
+        shown = Grouped(shown, sort.key, sort.desc, s.group == "area")
+    else
+        SortRows(shown, sort.key, sort.desc)
     end
-    SortRows(shown, sort.key, sort.desc)
+    -- Show done: under all the others, by name, in no total
+    if mode == "writ" and s.showDone and done > 0 then
+        table.sort(doneRows, function(a, b) return a.name < b.name end)
+        table.insert(shown, { header = true, doneHead = true, count = 0 })
+        for _, row in ipairs(doneRows) do table.insert(shown, row) end
+    end
     return shown, sort, #rows - done - locked, priced, done, locked
 end
 
@@ -506,6 +571,8 @@ local function Refresh(v)
     -- (user, 2026-11-20: "doesn't seem to do anything": the rest sort last)
     -- None when all are: how Net and ~ are worked out is in the row
     -- hovers (declutter S24, 2026-12-26)
+    v.showDone:SetShown(writs and (done > 0 or s.showDone == true))
+    v.showDone:SetChecked(s.showDone == true)
     local kind = writs and "writs" or "crates"
     local parts = {}
     if s.hideUnpriced then
@@ -515,7 +582,7 @@ local function Refresh(v)
     end
     if writs then
         local hidden = {}
-        if done > 0 then table.insert(hidden, done .. " done") end
+        if done > 0 and not s.showDone then table.insert(hidden, done .. " done") end
         if locked > 0 then table.insert(hidden, locked .. " over your level") end
         if #hidden > 0 then table.insert(parts, table.concat(hidden, ", ") .. ": not shown.") end
     else
@@ -544,9 +611,11 @@ end
 -- Shift-click here, not on every row's hover (user, 2026-12-29)
 local function Legend()
     local crates = Settings().mode == "crate"
+    if crates then return { { "click", ": item page" }, { "shift", ": search the AH" } } end
     return {
         { "click", ": item page" },
-        { "shift", crates and ": search the AH" or ": search the AH for the writ, again for the item" },
+        { "right", ": already done" },
+        { "shift", ": search the AH for the writ, again for the item" },
     }
 end
 
